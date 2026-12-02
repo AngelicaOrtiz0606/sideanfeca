@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\DB;
  */
 class OrganizacionesSeeder extends Seeder
 {
+    use SoloAlInstalar;
+
     private const ORGANIZACIONES = [
         [
             'nombre' => 'CACECA',
@@ -34,6 +36,10 @@ class OrganizacionesSeeder extends Seeder
 
     public function run(): void
     {
+        if ($this->sistemaEnUso('el catálogo de organizaciones')) {
+            return;
+        }
+
         $existentes = DB::table('organizacion')->pluck('orga_nombre')->map(fn (string $n) => TextoCatalogo::clave($n))->flip();
 
         foreach (self::ORGANIZACIONES as $organizacion) {

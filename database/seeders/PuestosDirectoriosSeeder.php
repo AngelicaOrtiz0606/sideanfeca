@@ -33,9 +33,10 @@ use RuntimeException;
  * El Secretario Técnico Regional de cada coordinación ya no existe: no se crea.
  * Solo crea puestos (vacantes); las personas se designan desde la pantalla.
  *
- * Es repetible: no duplica puestos que ya existen. En cada directorio deja
- * primero estos puestos en el orden oficial y después, en el orden que ya
- * tenían, los que el usuario haya agregado.
+ * Es repetible: no duplica puestos que ya existen y, en cada directorio, solo
+ * agrega al final los que falten; los que ya están no se mueven. Solo trabaja
+ * al instalar: con el sistema en uso (ya hay cuentas) avisa y no toca nada
+ * (ver SoloAlInstalar).
  *
  * Requiere zonas y coordinaciones (CatalogosInicialesSeeder). Los cargos que
  * falten los agrega CargosBaseSeeder.
@@ -44,6 +45,8 @@ use RuntimeException;
  */
 class PuestosDirectoriosSeeder extends Seeder
 {
+    use SoloAlInstalar;
+
     /** Coordinaciones, en el orden oficial (como en el catálogo). */
     private const COORDINACIONES = [
         'Certificación Académica',
@@ -79,6 +82,10 @@ class PuestosDirectoriosSeeder extends Seeder
 
     public function run(): void
     {
+        if ($this->sistemaEnUso('los puestos y el orden de los directorios')) {
+            return;
+        }
+
         $this->call(CargosBaseSeeder::class);
 
         DB::transaction(function () {
@@ -210,8 +217,8 @@ class PuestosDirectoriosSeeder extends Seeder
     }
 
     /**
-     * Deja los puestos del directorio en este orden (agregando los que
-     * falten) y, después, los demás que ya estaban, en su orden anterior.
+     * Agrega al final del directorio los puestos que falten, en este orden.
+     * Los que ya están no se mueven (su orden se cambia en «Ordenar puestos»).
      *
      * @param  array<int, int>  $oficiales
      */
@@ -220,20 +227,13 @@ class PuestosDirectoriosSeeder extends Seeder
         $tipo = DB::table('tipo_directorio')->where('tidi_nombre', $directorio)->value('tidi_id_tipo_directorio')
             ?? throw new RuntimeException("Falta el tipo de directorio «{$directorio}». Corre primero las migraciones.");
 
-        $oficiales = array_values(array_unique($oficiales));
-        $demas = DB::table('puesto_directorio')
-            ->where('pudi_id_tipo_directorio', $tipo)
-            ->whereNotIn('pudi_id_puesto', $oficiales)
-            ->orderBy('pudi_orden')
-            ->pluck('pudi_id_puesto')
-            ->all();
+        $yaEstan = DB::table('puesto_directorio')->where('pudi_id_tipo_directorio', $tipo)->pluck('pudi_id_puesto')->map(fn ($p) => (int) $p)->all();
+        $orden = (int) DB::table('puesto_directorio')->where('pudi_id_tipo_directorio', $tipo)->max('pudi_orden');
 
-        // El orden es único por directorio (se revisa al final de la transacción)
-        foreach ([...$oficiales, ...$demas] as $indice => $puesto) {
-            DB::table('puesto_directorio')->updateOrInsert(
-                ['pudi_id_puesto' => $puesto, 'pudi_id_tipo_directorio' => $tipo],
-                ['pudi_orden' => $indice + 1],
-            );
+        foreach (array_values(array_unique($oficiales)) as $puesto) {
+            if (! in_array($puesto, $yaEstan, true)) {
+                DB::table('puesto_directorio')->insert(['pudi_id_puesto' => $puesto, 'pudi_id_tipo_directorio' => $tipo, 'pudi_orden' => ++$orden]);
+            }
         }
     }
 

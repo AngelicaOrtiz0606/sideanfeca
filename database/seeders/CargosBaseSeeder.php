@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CargosBaseSeeder extends Seeder
 {
+    use SoloAlInstalar;
+
     private const CARGOS = [
         // Consejo Nacional Directivo
         ['Presidente', 'Presidenta', 'Nacional'],
@@ -70,6 +72,10 @@ class CargosBaseSeeder extends Seeder
 
     public function run(): void
     {
+        if ($this->sistemaEnUso('el catálogo de cargos')) {
+            return;
+        }
+
         $existentes = DB::table('cargo')->get(['carg_nombre_m', 'carg_nombre_f'])
             ->flatMap(fn (object $c) => [TextoCatalogo::clave($c->carg_nombre_m), TextoCatalogo::clave($c->carg_nombre_f)])
             ->flip();
