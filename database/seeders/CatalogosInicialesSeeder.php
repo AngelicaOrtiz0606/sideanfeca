@@ -11,8 +11,12 @@ use Illuminate\Support\Facades\DB;
  *   2. Entidades federativas (32), con su zona regional.
  *   3. Coordinaciones nacionales (14), en el orden oficial.
  *
- * Es seguro correrlo varias veces: actualiza en lugar de duplicar.
- * Las zonas de cada entidad se pueden cambiar después desde la pantalla.
+ * Es seguro correrlo varias veces: nunca modifica lo que ya existe.
+ * - Zonas (por número) y entidades (por clave): agrega solo las que falten.
+ * - Coordinaciones: solo si todavía no hay ninguna (al instalar).
+ * Lo que se cambie desde las pantallas (el nombre de una zona, la zona de una
+ * entidad, el nombre, el orden o el estado de una coordinación) se respeta, y
+ * así siempre queda en la bitácora.
  * Los cargos NO se cargan aquí: los base vienen en CargosBaseSeeder y los demás se capturan desde la pantalla.
  */
 class CatalogosInicialesSeeder extends Seeder
@@ -38,11 +42,11 @@ class CatalogosInicialesSeeder extends Seeder
             7 => 'Ciudad de México',
         ];
 
+        $existentes = DB::table('zona_regional')->pluck('zore_numero')->map(fn ($n) => (int) $n)->all();
         foreach ($zonas as $numero => $nombre) {
-            DB::table('zona_regional')->updateOrInsert(
-                ['zore_numero' => $numero],
-                ['zore_nombre' => $nombre]
-            );
+            if (! in_array($numero, $existentes, true)) {
+                DB::table('zona_regional')->insert(['zore_numero' => $numero, 'zore_nombre' => $nombre]);
+            }
         }
     }
 
@@ -93,14 +97,15 @@ class CatalogosInicialesSeeder extends Seeder
         // Mapa: número de zona => id interno de la zona
         $zonaIds = DB::table('zona_regional')->pluck('zore_id_zona_regional', 'zore_numero');
 
+        $existentes = DB::table('entidad_federativa')->pluck('enfe_clave')->map(fn ($c) => trim((string) $c))->all();
         foreach ($entidades as [$clave, $nombre, $zona]) {
-            DB::table('entidad_federativa')->updateOrInsert(
-                ['enfe_clave' => $clave],
-                [
+            if (! in_array($clave, $existentes, true)) {
+                DB::table('entidad_federativa')->insert([
+                    'enfe_clave' => $clave,
                     'enfe_nombre' => $nombre,
                     'enfe_id_zona_regional' => $zonaIds[$zona],
-                ]
-            );
+                ]);
+            }
         }
     }
 
@@ -124,46 +129,13 @@ class CatalogosInicialesSeeder extends Seeder
             'Desarrollo Académico Estudiantil',
         ];
 
-        $this->corregirNombresAnteriores();
-
-        foreach ($coordinaciones as $indice => $nombre) {
-            DB::table('coordinacion_nacional')->updateOrInsert(
-                ['cona_nombre' => $nombre],
-                [
-                    'cona_orden' => $indice + 1,
-                    'cona_activo' => true,
-                ]
-            );
+        // Solo al instalar (sin ninguna coordinación). Después se administran desde
+        // la pantalla: si una se renombra, el seeder no vuelve a crear la anterior
+        if (DB::table('coordinacion_nacional')->exists()) {
+            return;
         }
-    }
-
-    /*
-     * Renombra coordinaciones que se cargaron con un nombre incorrecto en
-     * una versión anterior de este seeder. Sin esto, el seeder buscaría el
-     * nombre nuevo, no lo encontraría e intentaría insertar otra
-     * coordinación con un orden ya ocupado.
-     *
-     * Solo renombra si el nombre anterior existe y el nuevo todavía no.
-     * Es una corrección de datos de instalación, previa a que existan
-     * usuarios; no lleva bitácora porque no hay un actor.
-     */
-    private function corregirNombresAnteriores(): void
-    {
-        // nombre anterior => nombre correcto
-        $correcciones = [
-            'Formación Profesional Académica' => 'Formación Profesional y Académica',
-        ];
-
-        foreach ($correcciones as $anterior => $correcto) {
-            $yaExisteCorrecto = DB::table('coordinacion_nacional')
-                ->where('cona_nombre', $correcto)
-                ->exists();
-
-            if (! $yaExisteCorrecto) {
-                DB::table('coordinacion_nacional')
-                    ->where('cona_nombre', $anterior)
-                    ->update(['cona_nombre' => $correcto]);
-            }
+        foreach ($coordinaciones as $indice => $nombre) {
+            DB::table('coordinacion_nacional')->insert(['cona_nombre' => $nombre, 'cona_orden' => $indice + 1, 'cona_activo' => true]);
         }
     }
 }

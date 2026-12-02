@@ -81,7 +81,7 @@ Todos los comandos se corren en la carpeta del proyecto.
    php artisan db:seed --class=PuestosDirectoriosSeeder
    ```
 
-   Los seeders se pueden volver a correr: no duplican nada.
+   Los seeders son para **instalar**: nunca modifican lo que ya existe. En cuanto hay una cuenta de usuario (después del paso 6), los de cargos, organizaciones y puestos de los directorios ya no hacen nada, y las coordinaciones solo se cargan si no hay ninguna. A partir de ahí, todo cambio a los catálogos (incluida una reestructuración de ANFECA) se hace desde las pantallas del sistema, para que quede en la bitácora.
 
 6. **Primer superadministrador.** Solo funciona si todavía no existe ninguna cuenta. Pide los datos uno por uno y la contraseña oculta.
 
