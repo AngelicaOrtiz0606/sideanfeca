@@ -41,7 +41,7 @@
         @else
             <ul class="fichas-entidad">
                 @foreach ($entidades as $entidad)
-                    <li class="fichas-entidad__item">{{ $entidad->enfe_nombre }}</li>
+                    <li class="fichas-entidad__item">{{ $entidad->nombre_en_zona }}</li>
                 @endforeach
             </ul>
         @endif

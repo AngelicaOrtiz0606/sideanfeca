@@ -38,15 +38,17 @@ class PuestosDirectoriosSeederTest extends TestCase
         $this->seed(PuestosDirectoriosSeeder::class);
 
         // 4 del consejo + 7 directores + 7 secretarios regionales + 14 coordinadores
-        // nacionales + secretario técnico general + ALAFEC + 14 × 7 coordinadores regionales
-        // + el presidente de CACECA (al final del Consejo Nacional Directivo)
-        $this->assertSame(133, DB::table('puesto')->count());
+        // nacionales + 14 secretarios técnicos generales (uno por coordinación) + ALAFEC
+        // + 14 × 7 coordinadores regionales + el presidente de CACECA
+        $this->assertSame(146, DB::table('puesto')->count());
 
+        // El Consejo Nacional Directivo ya no lleva al Secretario Técnico General
         $nacional = $this->directorio('Consejo Nacional Directivo');
-        $this->assertCount(28, $nacional);
+        $this->assertCount(27, $nacional);
+        $this->assertEmpty(preg_grep('/^Secretario Técnico General/', $nacional));
         $this->assertSame(['Presidente', 'Vicepresidente', 'Secretario General', 'Director Ejecutivo', 'Director Regional · Zona 1'], array_slice($nacional, 0, 5));
         $this->assertSame('Coordinador Nacional · Certificación Académica', $nacional[11]);
-        $this->assertSame(['Secretario Técnico General · Maratones', 'Representante de ANFECA ante ALAFEC', PuestosDirectoriosSeeder::CARGO_CACECA], array_slice($nacional, -3));
+        $this->assertSame(['Coordinador Nacional · Desarrollo Académico Estudiantil', 'Representante de ANFECA ante ALAFEC', PuestosDirectoriosSeeder::CARGO_CACECA], array_slice($nacional, -3));
 
         $regionales = $this->directorio('Consejos Regionales');
         $this->assertCount(112, $regionales);
@@ -54,11 +56,12 @@ class PuestosDirectoriosSeederTest extends TestCase
         $this->assertSame('Director Regional · Zona 2', $regionales[16]);
 
         $coordinaciones = $this->directorio('Coordinaciones Nacionales');
-        $this->assertCount(113, $coordinaciones);
-        $this->assertSame(['Coordinador Nacional · Certificación Académica', 'Coordinador Regional · Zona 1 · Certificación Académica'], array_slice($coordinaciones, 0, 2));
-        // El Secretario Técnico General va después del Coordinador Nacional de Maratones (es su secretario)
+        $this->assertCount(126, $coordinaciones);
+        // En cada coordinación, después del Coordinador Nacional va su Secretario Técnico General
+        $this->assertSame(['Coordinador Nacional · Certificación Académica', 'Secretario Técnico General · Certificación Académica', 'Coordinador Regional · Zona 1 · Certificación Académica'], array_slice($coordinaciones, 0, 3));
         $maratones = array_search('Coordinador Nacional · Maratones', $coordinaciones, true);
-        $this->assertSame('Secretario Técnico General · Maratones', $coordinaciones[$maratones + 1]);
+        $this->assertSame(['Secretario Técnico General · Maratones', 'Coordinador Regional · Zona 1 · Maratones'], array_slice($coordinaciones, $maratones + 1, 2));
+        $this->assertCount(14, preg_grep('/^Secretario Técnico General · /', $coordinaciones));
         $this->assertSame('Coordinador Regional · Zona 7 · Desarrollo Académico Estudiantil', end($coordinaciones));
 
         // El Secretario Técnico Regional ya no existe: ni cargo ni puestos
@@ -78,7 +81,7 @@ class PuestosDirectoriosSeederTest extends TestCase
 
         // El mismo puesto (con su historia), ahora de CACECA; no se crea otro
         $this->assertSame([$puesto, $this->caceca], [(int) $this->puestoDeCaceca()->pues_id_puesto, (int) $this->puestoDeCaceca()->pues_id_organizacion]);
-        $this->assertSame(133, DB::table('puesto')->count());
+        $this->assertSame(146, DB::table('puesto')->count());
     }
 
     private function puestoDeCaceca(): object
@@ -94,16 +97,16 @@ class PuestosDirectoriosSeederTest extends TestCase
         $cnd = (int) DB::table('tipo_directorio')->where('tidi_nombre', 'Consejo Nacional Directivo')->value('tidi_id_tipo_directorio');
         $asesor = (int) DB::table('cargo')->insertGetId(['carg_nombre_m' => 'Asesor', 'carg_nombre_f' => 'Asesora', 'carg_nivel' => 'Nacional', 'carg_activo' => true], 'carg_id_cargo');
         $propio = (int) DB::table('puesto')->insertGetId(['pues_id_cargo' => $asesor], 'pues_id_puesto');
-        DB::table('puesto_directorio')->insert(['pudi_id_puesto' => $propio, 'pudi_id_tipo_directorio' => $cnd, 'pudi_orden' => 29]);
+        DB::table('puesto_directorio')->insert(['pudi_id_puesto' => $propio, 'pudi_id_tipo_directorio' => $cnd, 'pudi_orden' => 28]);
 
         $this->seed(PuestosDirectoriosSeeder::class);
 
-        $this->assertSame(134, DB::table('puesto')->count());
+        $this->assertSame(147, DB::table('puesto')->count());
         $nacional = $this->directorio('Consejo Nacional Directivo');
-        $this->assertCount(29, $nacional);
+        $this->assertCount(28, $nacional);
         $this->assertSame('Presidente', $nacional[0]);
         $this->assertSame([PuestosDirectoriosSeeder::CARGO_CACECA, 'Asesor'], array_slice($nacional, -2));
-        $this->assertSame(range(1, 29), DB::table('puesto_directorio')->where('pudi_id_tipo_directorio', $cnd)->orderBy('pudi_orden')->pluck('pudi_orden')->map(fn ($o) => (int) $o)->all());
+        $this->assertSame(range(1, 28), DB::table('puesto_directorio')->where('pudi_id_tipo_directorio', $cnd)->orderBy('pudi_orden')->pluck('pudi_orden')->map(fn ($o) => (int) $o)->all());
     }
 
     /**

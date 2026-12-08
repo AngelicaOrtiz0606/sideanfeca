@@ -67,14 +67,14 @@
                     <li>
                         <label for="{{ $id }}" @class(['opcion-entidad', 'opcion-entidad--fija' => $enEstaZona])>
                             <input id="{{ $id }}" type="checkbox" name="entidades[]" value="{{ $entidad->enfe_id_entidad_federativa }}"
-                                   data-entidad="{{ $entidad->enfe_nombre }}"
+                                   data-entidad="{{ $entidad->nombre_en_zona }}"
                                    data-zona-id="{{ $entidad->enfe_id_zona_regional }}"
                                    data-zona-actual="{{ $entidad->zona?->etiqueta() }}"
                                    data-zona-numero="{{ $entidad->zona?->zore_numero }}"
                                    data-instituciones="{{ $entidad->instituciones ?? 0 }}"
                                    @checked($enEstaZona || $elegidas->contains($entidad->enfe_id_entidad_federativa))
                                    @disabled($enEstaZona)>
-                            <span class="opcion-entidad__nombre">{{ $entidad->enfe_nombre }}</span>
+                            <span class="opcion-entidad__nombre">{{ $entidad->nombre_en_zona }}</span>
                             <span class="opcion-entidad__zona" data-zona-leyenda>{{ $enEstaZona ? 'En esta zona' : 'Zona '.$entidad->zona?->zore_numero }}</span>
                         </label>
                     </li>

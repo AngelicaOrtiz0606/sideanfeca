@@ -24,11 +24,11 @@
     // Qué significa cada tipo y cada participación (no lo que hace el sistema)
     $descripcionesTipo = [
         'Universidad' => 'Puede ser matriz, si agrupa a sus facultades y campus; o participar por sí misma, como afiliada (con su número) u observadora.',
-        'Facultad' => 'Escuela o facultad que forma parte de una universidad.',
-        'Campus' => 'Sede de una universidad en otra ubicación.',
+        'Facultad' => 'Escuela o facultad que forma parte de una universidad. Puede tener sus propios campus.',
+        'Campus' => 'Sede de una universidad o de una facultad en otra ubicación.',
     ];
     $descripcionesParticipacion = [
-        'Matriz' => 'Universidad que agrupa a sus facultades y campus afiliados. No es miembro por sí misma ni tiene número de afiliación.',
+        'Matriz' => 'Universidad o facultad que agrupa a sus facultades o campus. No es miembro por sí misma ni tiene número de afiliación.',
         'Afiliada' => 'Miembro de ANFECA, con su propio número de afiliación.',
         'Observadora' => 'Participa en ANFECA como observadora, sin ser miembro y sin número de afiliación.',
     ];
@@ -93,13 +93,27 @@
                 @endif
             </div>
 
-            <div class="campo" data-solo-con-universidad @unless (in_array($tipo, ['Facultad', 'Campus'], true)) hidden @endunless>
-                <label for="universidad" class="campo__etiqueta">Universidad a la que pertenece <x-obligatorio /></label>
+            {{-- A qué pertenece: una facultad, a una universidad matriz; un campus, a una universidad matriz o a una facultad --}}
+            @php
+                $ayudasPertenencia = [
+                    'Facultad' => $universidades->where('tipo', 'Universidad')->isEmpty()
+                        ? 'Todavía no hay universidades matrices registradas. Registra primero la universidad como matriz y después sus facultades.'
+                        : 'Solo aparecen las universidades matrices. Si no está la que buscas, regístrala primero como universidad matriz.',
+                    'Campus' => $universidades->isEmpty()
+                        ? 'Todavía no hay universidades matrices ni facultades registradas. Registra primero la universidad (como matriz) o la facultad.'
+                        : 'Aparecen las universidades matrices y las facultades. Si no está la que buscas, regístrala primero.',
+                ];
+            @endphp
+            <div class="campo" data-solo-con-universidad data-pertenencia
+                 data-etiqueta-facultad="Universidad a la que pertenece" data-etiqueta-campus="Universidad o facultad a la que pertenece"
+                 data-ayuda-facultad="{{ $ayudasPertenencia['Facultad'] }}" data-ayuda-campus="{{ $ayudasPertenencia['Campus'] }}"
+                 @unless (in_array($tipo, ['Facultad', 'Campus'], true)) hidden @endunless>
+                <label for="universidad" class="campo__etiqueta"><span data-pertenencia-etiqueta>{{ $tipo === 'Campus' ? 'Universidad o facultad a la que pertenece' : 'Universidad a la que pertenece' }}</span> <x-obligatorio /></label>
                 <x-buscador-universidad :universidades="$universidades" :elegida="$valor('universidad', $institucion?->universidad_id)"
-                                        :desactivado="! in_array($tipo, ['Facultad', 'Campus'], true)" />
-                @if ($universidades->isEmpty())
-                    <p class="campo__ayuda">Todavía no hay universidades registradas. Registra primero la universidad.</p>
-                @endif
+                                        :desactivado="! in_array($tipo, ['Facultad', 'Campus'], true)"
+                                        plural="Universidades y facultades" mensaje="Elige de la lista a qué pertenece."
+                                        vacio="Ninguna coincide. Revisa el nombre o regístrala primero." />
+                <p class="campo__ayuda" data-pertenencia-ayuda>{{ $ayudasPertenencia[$tipo === 'Campus' ? 'Campus' : 'Facultad'] }}</p>
             </div>
 
             @if ($esNueva)
@@ -114,7 +128,7 @@
                             </label>
                         @endforeach
                     </div>
-                    <p class="campo__ayuda" data-aviso-matriz hidden>Solo una universidad puede ser matriz.</p>
+                    <p class="campo__ayuda" data-aviso-matriz hidden>Un campus no puede ser matriz.</p>
                 </div>
 
                 <div class="campo" data-paso-resto @unless ($tipo && $participacion) hidden @endunless>
@@ -141,7 +155,7 @@
                             </label>
                         @endforeach
                     </div>
-                    <p class="campo__ayuda" data-aviso-matriz hidden>Solo una universidad puede ser matriz.</p>
+                    <p class="campo__ayuda" data-aviso-matriz hidden>Un campus no puede ser matriz.</p>
                     <div class="dato-con-accion">
                         <p class="dato-con-accion__texto">
                             Hoy: <span class="participacion participacion--{{ strtolower($institucion->participacion) }}">{{ $institucion->participacion }}</span>

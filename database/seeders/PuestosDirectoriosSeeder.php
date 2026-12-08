@@ -15,13 +15,13 @@ use RuntimeException;
  *
  *   Consejo Nacional Directivo: Presidente, Vicepresidente, Secretario
  *     General, Director Ejecutivo, los 7 directores regionales, los
- *     coordinadores nacionales (uno por coordinación), el Secretario Técnico
- *     General de Maratones y el Representante de ANFECA ante ALAFEC.
+ *     coordinadores nacionales (uno por coordinación) y el Representante de
+ *     ANFECA ante ALAFEC. El Secretario Técnico General no va aquí.
  *   Consejos Regionales (por zona): Director Regional, Secretario Regional y
  *     un Coordinador Regional por coordinación.
- *   Coordinaciones Nacionales (por coordinación): Coordinador Nacional y los
- *     7 coordinadores regionales de esa coordinación. En Maratones, después
- *     del Coordinador Nacional va el Secretario Técnico General (su secretario).
+ *   Coordinaciones Nacionales (por coordinación): Coordinador Nacional, el
+ *     Secretario Técnico General de esa coordinación (uno en cada una) y los
+ *     7 coordinadores regionales de esa coordinación.
  *
  * Al final del Consejo Nacional Directivo va el Presidente del Consejo de
  * Acreditación en la Enseñanza de la Contaduría y Administración, A.C.
@@ -68,9 +68,6 @@ class PuestosDirectoriosSeeder extends Seeder
     /** El cargo del presidente de CACECA (va al final del Consejo Nacional Directivo). */
     public const CARGO_CACECA = 'Presidente del Consejo de Acreditación en la Enseñanza de la Contaduría y Administración, A.C. (CACECA)';
 
-    /** La coordinación del Secretario Técnico General. */
-    private const COORDINACION_DEL_SECRETARIO_TECNICO = 'Maratones';
-
     /** @var array<string, int> nombre en masculino => id del cargo */
     private array $cargos = [];
 
@@ -115,7 +112,6 @@ class PuestosDirectoriosSeeder extends Seeder
             $puestos[] = $this->puesto('Coordinador Nacional', coordinacion: $this->coordinaciones[$coordinacion]);
         }
 
-        $puestos[] = $this->secretarioTecnicoGeneral();
         $puestos[] = $this->puesto('Representante de ANFECA ante ALAFEC');
 
         // Al final, el presidente de CACECA (si CACECA ya está registrada)
@@ -139,7 +135,7 @@ class PuestosDirectoriosSeeder extends Seeder
         return $puestos;
     }
 
-    /** @return array<int, int> por coordinación: el nacional y luego los regionales de cada zona */
+    /** @return array<int, int> por coordinación: el nacional, su secretario técnico general y los regionales de cada zona */
     private function coordinacionesNacionales(): array
     {
         $puestos = [];
@@ -147,10 +143,7 @@ class PuestosDirectoriosSeeder extends Seeder
         foreach (self::COORDINACIONES as $coordinacion) {
             $id = $this->coordinaciones[$coordinacion];
             $puestos[] = $this->puesto('Coordinador Nacional', coordinacion: $id);
-
-            if ($coordinacion === self::COORDINACION_DEL_SECRETARIO_TECNICO) {
-                $puestos[] = $this->secretarioTecnicoGeneral();
-            }
+            $puestos[] = $this->puesto('Secretario Técnico General', coordinacion: $id);
 
             foreach ($this->zonas as $zona) {
                 $puestos[] = $this->puesto('Coordinador Regional', zona: $zona, coordinacion: $id);
@@ -158,11 +151,6 @@ class PuestosDirectoriosSeeder extends Seeder
         }
 
         return $puestos;
-    }
-
-    private function secretarioTecnicoGeneral(): int
-    {
-        return $this->puesto('Secretario Técnico General', coordinacion: $this->coordinaciones[self::COORDINACION_DEL_SECRETARIO_TECNICO]);
     }
 
     /** El puesto del presidente de CACECA, ligado a la organización CACECA (null si CACECA no está registrada). */

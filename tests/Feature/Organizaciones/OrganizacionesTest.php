@@ -63,6 +63,17 @@ class OrganizacionesTest extends TestCase
         $this->actingAs($this->admin)->post('/organizaciones', $largo)->assertSessionHasErrors(['calle', 'num_ext', 'num_int']);
     }
 
+    public function test_su_colonia_tambien_se_puede_escribir_si_no_esta_en_la_lista(): void
+    {
+        $colonia = DB::table('colonia')->where('colo_id_colonia', $this->colonia)->first();
+
+        $this->actingAs($this->admin)->post('/organizaciones', ['codigo_postal' => $colonia->colo_codigo_postal, 'colonia' => "otra-{$colonia->colo_id_alcaldia_municipio}", 'colonia_otra' => 'Colonia Nueva'] + $this->caceca())
+            ->assertSessionHasNoErrors();
+
+        $nueva = (int) DB::table('colonia')->where('colo_nombre', 'Colonia Nueva')->value('colo_id_colonia');
+        $this->assertSame($nueva, (int) DB::table('domicilio')->where('domi_id_domicilio', DB::table('organizacion')->where('orga_nombre', 'CACECA')->value('orga_id_domicilio'))->value('domi_id_colonia'));
+    }
+
     public function test_la_lista_muestra_su_ubicacion_y_el_menu_la_ofrece(): void
     {
         $this->registrar($this->caceca());

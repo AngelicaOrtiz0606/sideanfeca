@@ -220,7 +220,7 @@ class ZonaService
                 $this->detalle($idBitacora, $entidad->enfe_id_entidad_federativa, 'Instituciones que cambiaron de zona', null, (string) $instituciones->count());
             }
 
-            $movidas[] = "{$entidad->enfe_nombre} (antes en la {$anterior}".($instituciones->isEmpty() ? '' : ', con '.$this->cantidad($instituciones->count(), 'institución', 'instituciones')).')';
+            $movidas[] = "{$entidad->nombre_en_zona} (antes en la {$anterior}".($instituciones->isEmpty() ? '' : ', con '.$this->cantidad($instituciones->count(), 'institución', 'instituciones')).')';
         }
 
         return $movidas;

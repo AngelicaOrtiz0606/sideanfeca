@@ -26,6 +26,8 @@
  *   regreso-seguro.js           la flecha de regreso no muestra pantallas con sesión ya cerrada
  *   copiar-correos.js           copiar los correos de un directorio
  *   usuario-formulario.js       cuenta de usuario: CURP y aviso de persona ya registrada
+ *   descarga-campos.js          descargar en CSV eligiendo los campos (instituciones)
+ *   correccion-fechas.js        corregir fechas de un historial: pide el último día solo si ya terminó
  *
  * vue.js va primero: monta las partes hechas con Vue (por ejemplo, las filas
  * de designación) antes de que la validación revise los campos.
@@ -52,3 +54,5 @@ import './modulos/puesto-formulario.js';
 import './modulos/persona-formulario.js';
 import './modulos/copiar-correos.js';
 import './modulos/usuario-formulario.js';
+import './modulos/descarga-campos.js';
+import './modulos/correccion-fechas.js';

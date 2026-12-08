@@ -208,6 +208,15 @@
                                     @can(\App\Enums\Privilegio::GestionarDesignaciones->value)
                                         <td class="tabla__acciones">
                                             <div class="acciones-fila">
+                                                <button type="button" class="accion accion--editar"
+                                                        data-abrir-dialogo="dialogo-fechas"
+                                                        data-accion="{{ route('personas.designaciones.fechas', [$persona->id, $designacion->id]) }}"
+                                                        data-texto="{{ $designacion->nombre }}. Corrige las fechas solo si se capturaron mal."
+                                                        data-con-fin="{{ $designacion->hasta ? '1' : '0' }}"
+                                                        data-valores="{{ json_encode(['_id' => $designacion->id, 'desde' => $designacion->desde, 'hasta' => $designacion->hasta]) }}">
+                                                    <x-icono nombre="calendario" />
+                                                    <span class="accion__texto">Corregir fechas <span class="solo-lectores">{{ $designacion->nombre }}</span></span>
+                                                </button>
                                                 @if ($designacion->hasta === null)
                                                     <button type="button" class="accion accion--desactivar"
                                                             data-abrir-dialogo="dialogo-terminar"
@@ -257,6 +266,18 @@
 
     @can(\App\Enums\Privilegio::GestionarDesignaciones->value)
         @include('personas._dialogo-terminar')
+        @php
+            $conErrorDeFechas = $errors->getBag('fechas')->any() ? $designaciones->firstWhere('id', (int) old('_id')) : null;
+        @endphp
+        @include('catalogos._dialogo-corregir-fechas', [
+            'dialogo' => 'dialogo-fechas',
+            'bolsa' => 'fechas',
+            'titulo' => 'Corregir fechas de la designación',
+            'texto' => $conErrorDeFechas ? "{$conErrorDeFechas->nombre}. Corrige las fechas solo si se capturaron mal." : '',
+            'ayuda' => 'Si quien ocupó el puesto justo antes o justo después se encima con las fechas nuevas, su designación se recorta. Queda en la bitácora como error de captura.',
+            'accion' => $conErrorDeFechas ? route('personas.designaciones.fechas', [$persona->id, $conErrorDeFechas->id]) : '',
+            'conFin' => (bool) $conErrorDeFechas?->hasta,
+        ])
         @include('catalogos._dialogo-borrar', [
             'motivos' => $motivosParaBorrar,
             'abrir' => false,

@@ -25,6 +25,9 @@ use Illuminate\Validation\ValidationException;
  *   puede marcar como titular (el que sale en el directorio de Instituciones).
  *   Si el titular era otro puesto, ese deja de serlo; si era el mismo puesto
  *   y alguien lo ocupaba, su designación termina el día anterior.
+ * - Corregir las fechas (un error de captura): se guardan aquí, con su
+ *   línea en la bitácora; puede recortar a quien estuvo justo antes o
+ *   después en el mismo puesto.
  * Las dos funciones revisan el privilegio gestionar_designaciones y
  * escriben su propia bitácora.
  */
@@ -200,24 +203,100 @@ class DesignacionService
     }
 
     /**
-     * Corrige la fecha de inicio de una designación (un error de captura). La
-     * base revisa sus reglas (puesto activo, pertenencia, que no se cruce con
-     * otra persona en el mismo puesto). Devuelve el error en palabras o null.
+     * Corrige las fechas de una designación (un error de captura): inicio y,
+     * si ya terminó, su último día ($hasta null = sigue en el puesto). Se
+     * guardan juntas, así nunca queda un fin antes del inicio a medio camino.
+     *
+     * Con $ajustarVecinos, quien ocupó el mismo puesto justo antes (terminó
+     * el día anterior al inicio guardado) o justo después (empezó el día
+     * siguiente al fin guardado) se recorta para no encimarse; nunca se
+     * alarga. Si se cruza con alguien más, no se guarda nada.
+     *
+     * Queda en la bitácora con sus fechas anteriores y nuevas; los recortes
+     * de los vecinos, con su propio movimiento. Devuelve el error en palabras
+     * o null si se guardó.
      */
-    public function corregirInicio(Usuario $actor, int $designacion, string $desde): ?string
+    public function corregirFechas(Usuario $actor, int $designacion, string $desde, ?string $hasta, bool $ajustarVecinos = false): ?string
     {
-        $anterior = DB::table('designacion')->where('desi_id_designacion', $designacion)->value('desi_fecha_inicio');
-
         try {
-            DB::table('designacion')->where('desi_id_designacion', $designacion)->update(['desi_fecha_inicio' => $desde]);
-        } catch (QueryException $error) {
-            return FuncionSql::mensaje($error);
+            DB::transaction(function () use ($actor, $designacion, $desde, $hasta, $ajustarVecinos): void {
+                $actual = DB::table('designacion')->where('desi_id_designacion', $designacion)->lockForUpdate()->first();
+                if ($actual === null) {
+                    throw new \DomainException('La designación no existe.');
+                }
+                if ($actual->desi_fecha_inicio === $desde && $actual->desi_fecha_fin === $hasta) {
+                    return;
+                }
+
+                if ($ajustarVecinos) {
+                    $this->recortarVecinos($actor, $actual, $desde, $hasta);
+                }
+
+                $personas = app(PersonaService::class);
+                if (($ocupante = $personas->ocupanteEntre((int) $actual->desi_id_puesto, $desde, $hasta, $designacion)) !== null) {
+                    throw new \DomainException("Con esas fechas se cruza con {$ocupante} en el mismo puesto.");
+                }
+
+                try {
+                    DB::table('designacion')->where('desi_id_designacion', $designacion)->update(['desi_fecha_inicio' => $desde, 'desi_fecha_fin' => $hasta]);
+                } catch (QueryException $error) {
+                    throw new \DomainException(FuncionSql::mensaje($error));
+                }
+
+                $idBitacora = $this->bitacora($actor, 'Modificacion', 'DESIGNACION', $designacion, 'Error de captura');
+                if ($actual->desi_fecha_inicio !== $desde) {
+                    $this->detalle($idBitacora, $designacion, 'Fecha de inicio', $actual->desi_fecha_inicio, $desde);
+                }
+                if ($actual->desi_fecha_fin !== $hasta) {
+                    $this->detalle($idBitacora, $designacion, 'Último día en el puesto', $actual->desi_fecha_fin, $hasta);
+                }
+            });
+        } catch (\DomainException $rechazo) {
+            return $rechazo->getMessage();
         }
 
-        $idBitacora = $this->bitacora($actor, 'Modificacion', 'DESIGNACION', $designacion);
-        $this->detalle($idBitacora, $designacion, 'Fecha de inicio', $anterior, $desde);
-
         return null;
+    }
+
+    /**
+     * Quien ocupó el puesto justo antes o justo después de $actual, si con las
+     * fechas nuevas se encimaría: se recorta (con desactivar_designacion o
+     * corrigiendo su inicio). Si se quedaría sin días, no se guarda nada.
+     */
+    private function recortarVecinos(Usuario $actor, object $actual, string $desde, ?string $hasta): void
+    {
+        $anterior = DB::table('designacion')
+            ->where('desi_id_puesto', $actual->desi_id_puesto)
+            ->where('desi_id_designacion', '!=', $actual->desi_id_designacion)
+            ->where('desi_fecha_fin', Carbon::parse($actual->desi_fecha_inicio)->subDay()->toDateString())
+            ->lockForUpdate()->first();
+        if ($anterior !== null && $anterior->desi_fecha_fin >= $desde) {
+            if ($anterior->desi_fecha_inicio >= $desde) {
+                throw new \DomainException('Quien ocupaba el puesto antes se quedaría sin días: corrige primero su designación.');
+            }
+            // La base recibe el primer día sin el puesto
+            if (($error = $this->terminar($actor, (int) $anterior->desi_id_designacion, $desde)) !== null) {
+                throw new \DomainException($error);
+            }
+        }
+
+        if ($actual->desi_fecha_fin === null) {
+            return;
+        }
+        $siguiente = DB::table('designacion')
+            ->where('desi_id_puesto', $actual->desi_id_puesto)
+            ->where('desi_id_designacion', '!=', $actual->desi_id_designacion)
+            ->where('desi_fecha_inicio', Carbon::parse($actual->desi_fecha_fin)->addDay()->toDateString())
+            ->lockForUpdate()->first();
+        if ($siguiente !== null && ($hasta === null || $siguiente->desi_fecha_inicio <= $hasta)) {
+            $inicio = $hasta === null ? null : Carbon::parse($hasta)->addDay()->toDateString();
+            if ($inicio === null || ($siguiente->desi_fecha_fin !== null && $siguiente->desi_fecha_fin < $inicio) || $inicio > now()->toDateString()) {
+                throw new \DomainException('Quien ocupó el puesto después se quedaría sin días: corrige primero su designación.');
+            }
+            if (($error = $this->corregirFechas($actor, (int) $siguiente->desi_id_designacion, $inicio, $siguiente->desi_fecha_fin)) !== null) {
+                throw new \DomainException($error);
+            }
+        }
     }
 
     /**

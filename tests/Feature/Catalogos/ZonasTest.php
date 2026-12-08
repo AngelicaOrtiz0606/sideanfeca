@@ -5,6 +5,7 @@ namespace Tests\Feature\Catalogos;
 use App\Enums\Privilegio;
 use App\Models\Rol;
 use App\Models\Usuario;
+use Database\Seeders\CatalogosInicialesSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\CreaCuentas;
@@ -66,6 +67,26 @@ class ZonasTest extends TestCase
         $this->actingAs($this->admin)->get('/zonas')
             ->assertSee('No se puede borrar porque tiene 1 entidad federativa. Para borrarla, primero pasa sus entidades a otra zona.')
             ->assertSee('accion--bloqueada', false);
+    }
+
+    public function test_jalisco_se_muestra_como_guadalajara_en_las_zonas_pero_no_en_los_domicilios(): void
+    {
+        $this->seed(CatalogosInicialesSeeder::class);
+        $zona4 = (int) DB::table('zona_regional')->where('zore_numero', 4)->value('zore_id_zona_regional');
+        $jalisco = (int) DB::table('entidad_federativa')->where('enfe_clave', '14')->value('enfe_id_entidad_federativa');
+
+        // La consulta y la ventana de la zona dicen Guadalajara
+        $this->actingAs($this->admin)->get("/zonas/{$zona4}")->assertOk()
+            ->assertSee('<li class="fichas-entidad__item">Guadalajara</li>', false)
+            ->assertDontSee('<li class="fichas-entidad__item">Jalisco</li>', false)
+            ->assertSee('data-entidad="Guadalajara"', false);
+
+        // El catálogo oficial no cambia: los domicilios siguen diciendo Jalisco
+        $this->assertSame(['Jalisco', 'Guadalajara'], array_values((array) DB::table('entidad_federativa')
+            ->where('enfe_id_entidad_federativa', $jalisco)->first(['enfe_nombre', 'enfe_nombre_en_zona'])));
+        $municipio = (int) DB::table('alcaldia_municipio')->insertGetId(['almu_id_entidad_federativa' => $jalisco, 'almu_clave' => '039', 'almu_nombre' => 'Guadalajara'], 'almu_id_alcaldia_municipio');
+        DB::table('colonia')->insert(['colo_id_alcaldia_municipio' => $municipio, 'colo_codigo_postal' => '44100', 'colo_id_asenta_cpcons' => '0001', 'colo_nombre' => 'Centro']);
+        $this->actingAs($this->admin)->getJson('/codigos-postales/44100')->assertOk()->assertJsonFragment(['entidad' => 'Jalisco']);
     }
 
     public function test_una_direccion_que_no_es_numero_no_existe(): void

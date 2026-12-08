@@ -45,6 +45,29 @@ class InstitucionService
      */
     public function listado(array $filtros): LengthAwarePaginator
     {
+        return $this->filtrada($filtros)
+            ->paginate(Paginacion::POR_PAGINA)
+            ->withQueryString()
+            ->through(function (object $institucion): object {
+                $institucion->motivo_para_no_borrar = $this->motivoParaNoBorrar((int) $institucion->id);
+                $institucion->periodo_desde = DB::table('institucion_participacion')
+                    ->where('inpa_id_institucion', $institucion->id)->whereNull('inpa_fecha_fin')->value('inpa_fecha_inicio');
+                $institucion->ultimo_fin = DB::table('institucion_participacion')
+                    ->where('inpa_id_institucion', $institucion->id)->max('inpa_fecha_fin');
+                $institucion->titular = $this->titularHoy((int) $institucion->id);
+
+                return $institucion;
+            });
+    }
+
+    /**
+     * La consulta de la lista con sus filtros, ordenada por nombre (la usan
+     * la lista y la descarga en CSV).
+     *
+     * @param  array{texto?: ?string, participacion?: ?string, zona?: ?int, estado?: ?string, anio?: ?int}  $filtros
+     */
+    public function filtrada(array $filtros): Builder
+    {
         return $this->consulta()
             ->when($filtros['texto'] ?? null, function (Builder $q, string $texto) {
                 $q->where(fn (Builder $w) => $w
@@ -65,18 +88,7 @@ class InstitucionService
                 $q->when($filtros['participacion'] ?? null, fn (Builder $w, string $tipo) => $w->where('i.ined_participacion', $tipo));
             })
             ->orderBy('n.instn_nombre')
-            ->paginate(Paginacion::POR_PAGINA)
-            ->withQueryString()
-            ->through(function (object $institucion): object {
-                $institucion->motivo_para_no_borrar = $this->motivoParaNoBorrar((int) $institucion->id);
-                $institucion->periodo_desde = DB::table('institucion_participacion')
-                    ->where('inpa_id_institucion', $institucion->id)->whereNull('inpa_fecha_fin')->value('inpa_fecha_inicio');
-                $institucion->ultimo_fin = DB::table('institucion_participacion')
-                    ->where('inpa_id_institucion', $institucion->id)->max('inpa_fecha_fin');
-                $institucion->titular = $this->titularHoy((int) $institucion->id);
-
-                return $institucion;
-            });
+            ->orderBy('i.ined_id_institucion_educativa');
     }
 
     /**
@@ -93,11 +105,16 @@ class InstitucionService
     }
 
     /**
-     * Universidades que pueden ser padre de una facultad o campus.
+     * A qué puede pertenecer una facultad o un campus: las universidades
+     * matrices y las facultades (un campus puede ser de una universidad o de
+     * una facultad). $incluir agrega la que ya tiene el registro que se edita,
+     * aunque no cumpla (por ejemplo, una universidad que no es matriz y se
+     * registró antes de esta regla). Cada una trae su tipo para que el
+     * formulario muestre solo las que aplican.
      *
      * @return Collection<int, object>
      */
-    public function universidades(): Collection
+    public function padresPosibles(?int $incluir = null): Collection
     {
         return $this->consulta()
             ->leftJoin('domicilio as d', 'd.domi_id_domicilio', '=', 'i.ined_id_domicilio')
@@ -105,18 +122,48 @@ class InstitucionService
             ->leftJoin('alcaldia_municipio as m', 'm.almu_id_alcaldia_municipio', '=', 'c.colo_id_alcaldia_municipio')
             ->leftJoin('entidad_federativa as e', 'e.enfe_id_entidad_federativa', '=', 'm.almu_id_entidad_federativa')
             ->addSelect('e.enfe_nombre as entidad')
-            ->where('t.tiie_nombre', 'Universidad')
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $w) => $w->where('t.tiie_nombre', 'Universidad')->where('i.ined_participacion', 'Matriz'))
+                ->orWhere('t.tiie_nombre', 'Facultad')
+                ->when($incluir, fn (Builder $w, int $id) => $w->orWhere('i.ined_id_institucion_educativa', $id)))
             ->orderBy('n.instn_nombre')
             ->get();
     }
 
     /**
-     * Otra institución con el mismo nombre vigente (sin importar mayúsculas,
-     * acentos ni espacios) y la misma universidad; sin universidad ($padre
-     * null), entre las universidades. Devuelve su nombre, o null. Dos
-     * facultades de universidades distintas sí pueden llamarse igual.
+     * Por qué no puede pertenecer a $padre una institución de tipo $tipo, o
+     * null si sí puede. Una facultad pertenece a una universidad matriz; un
+     * campus, a una universidad matriz o a una facultad. $actual es la que ya
+     * tenía (al editar se respeta aunque no cumpla).
      */
-    public function nombreRepetido(string $nombre, ?int $padre, ?int $excepto = null): ?string
+    public function motivoParaNoPertenecer(string $tipo, int $padre, ?int $actual = null): ?string
+    {
+        $elegida = $this->consulta()->where('i.ined_id_institucion_educativa', $padre)->first();
+        if ($elegida === null) {
+            return 'Elige una institución de la lista.';
+        }
+        if ($padre === $actual) {
+            return null;
+        }
+
+        $universidadMatriz = $elegida->tipo === 'Universidad' && $elegida->participacion === 'Matriz';
+        if ($tipo === 'Facultad' && ! $universidadMatriz) {
+            return 'Una facultad pertenece a una universidad matriz. Si todavía no existe, regístrala primero como universidad matriz.';
+        }
+        if ($tipo === 'Campus' && ! $universidadMatriz && $elegida->tipo !== 'Facultad') {
+            return 'Un campus pertenece a una universidad matriz o a una facultad. Si todavía no existe, regístrala primero.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Otra universidad con el mismo nombre vigente (sin importar mayúsculas,
+     * acentos ni espacios). Devuelve su nombre, o null. Facultades y campus
+     * sí pueden llamarse igual, aunque sean de la misma universidad (por
+     * ejemplo, una Facultad de Contaduría en cada región).
+     */
+    public function universidadRepetida(string $nombre, ?int $excepto = null): ?string
     {
         $clave = TextoCatalogo::clave($nombre);
 
@@ -124,11 +171,18 @@ class InstitucionService
             ->join('institucion_educativa as i', 'i.ined_id_institucion_educativa', '=', 'n.instn_id_institucion')
             ->join('tipo_institucion_educativa as t', 't.tiie_id_tipo_institucion', '=', 'i.ined_id_tipo_institucion')
             ->whereNull('n.instn_fecha_fin')
-            ->when($padre === null, fn (Builder $q) => $q->whereNull('i.ined_id_institucion_padre')->where('t.tiie_nombre', 'Universidad'),
-                fn (Builder $q) => $q->where('i.ined_id_institucion_padre', $padre))
+            ->where('t.tiie_nombre', 'Universidad')
             ->when($excepto, fn (Builder $q, int $id) => $q->where('i.ined_id_institucion_educativa', '!=', $id))
             ->pluck('n.instn_nombre')
             ->first(fn (string $otro) => TextoCatalogo::clave($otro) === $clave);
+    }
+
+    /**
+     * Cuántas facultades y campus dependen directamente de ella.
+     */
+    public function cuantasSedes(int $id): int
+    {
+        return DB::table('institucion_educativa')->where('ined_id_institucion_padre', $id)->count();
     }
 
     /**
@@ -348,7 +402,7 @@ class InstitucionService
     {
         return DB::table('institucion_nombre')->where('instn_id_institucion', $id)
             ->orderByDesc('instn_fecha_inicio')
-            ->get(['instn_nombre as nombre', 'instn_fecha_inicio as desde', 'instn_fecha_fin as hasta']);
+            ->get(['instn_id_institucion_nombre as id', 'instn_nombre as nombre', 'instn_fecha_inicio as desde', 'instn_fecha_fin as hasta']);
     }
 
     /**
@@ -419,7 +473,7 @@ class InstitucionService
     }
 
     /**
-     * Facultades y campus de una universidad.
+     * Facultades y campus de una universidad, o campus de una facultad.
      *
      * @return Collection<int, object>
      */
@@ -472,9 +526,11 @@ class InstitucionService
      */
     public function motivoParaNoCambiarTipo(object $institucion): ?string
     {
+        $sedes = $this->cuantasSedes((int) $institucion->id) > 0;
+
         return match (true) {
-            $institucion->participacion === 'Matriz' => 'Una matriz siempre es universidad.',
-            $institucion->tipo === 'Universidad' && DB::table('institucion_educativa')->where('ined_id_institucion_padre', $institucion->id)->exists() => 'Tiene facultades o campus, así que sigue siendo universidad.',
+            $institucion->tipo === 'Universidad' && $sedes => 'Tiene facultades o campus, así que sigue siendo universidad.',
+            $institucion->tipo === 'Facultad' && $sedes => 'Tiene campus, así que sigue siendo facultad.',
             default => null,
         };
     }
@@ -508,6 +564,76 @@ class InstitucionService
             $idBitacora = $this->bitacora($actor, 'Modificacion', 'INSTITUCION_EDUCATIVA', $id);
             $this->detalle($idBitacora, $id, 'Razón social', $vigente?->instn_nombre, $nombre);
             $this->detalle($idBitacora, $id, 'Razón social vigente desde', $vigente?->instn_fecha_inicio, $desde);
+        });
+    }
+
+    /**
+     * Una razón social del historial con la anterior y la siguiente (por su
+     * inicio). actual es null si ese periodo no es de la institución.
+     *
+     * @return array{anterior: ?object, actual: ?object, siguiente: ?object}
+     */
+    public function periodoDeRazonSocial(int $id, int $periodo): array
+    {
+        $periodos = DB::table('institucion_nombre')->where('instn_id_institucion', $id)
+            ->orderBy('instn_fecha_inicio')
+            ->get(['instn_id_institucion_nombre as id', 'instn_nombre as nombre', 'instn_fecha_inicio as desde', 'instn_fecha_fin as hasta'])
+            ->values();
+        $posicion = $periodos->search(fn (object $p) => (int) $p->id === $periodo);
+
+        return $posicion === false
+            ? ['anterior' => null, 'actual' => null, 'siguiente' => null]
+            : ['anterior' => $periodos->get($posicion - 1), 'actual' => $periodos->get($posicion), 'siguiente' => $periodos->get($posicion + 1)];
+    }
+
+    /**
+     * Corrige una razón social del historial (un error de captura): cómo está
+     * escrita y sus fechas. Las vecinas se mueven para que no queden huecos
+     * ni se encimen: la anterior termina el día antes del nuevo inicio, y la
+     * siguiente empieza el día después del nuevo fin. Primero se recorta lo
+     * que se encimaría y al final se alarga lo que quedaría con hueco.
+     * Un solo movimiento en la bitácora, con motivo «Error de captura».
+     * La validación (que ninguna se quede sin días) ya la hizo el request.
+     */
+    public function corregirRazonSocial(Usuario $actor, int $id, int $periodo, string $nombre, string $desde, ?string $hasta): void
+    {
+        DB::transaction(function () use ($actor, $id, $periodo, $nombre, $desde, $hasta): void {
+            DB::table('institucion_educativa')->where('ined_id_institucion_educativa', $id)->lockForUpdate()->first();
+            ['anterior' => $anterior, 'actual' => $actual, 'siguiente' => $siguiente] = $this->periodoDeRazonSocial($id, $periodo);
+
+            $finAnterior = $anterior ? $this->diaAnterior($desde) : null;
+            $inicioSiguiente = $siguiente && $hasta !== null ? date('Y-m-d', strtotime($hasta.' +1 day')) : null;
+            $mover = fn (object $p, array $cambios) => DB::table('institucion_nombre')->where('instn_id_institucion_nombre', $p->id)->update($cambios);
+
+            // Lo que se recorta va primero, para que nunca se encimen dos periodos
+            if ($anterior && $finAnterior < $anterior->hasta) {
+                $mover($anterior, ['instn_fecha_fin' => $finAnterior]);
+            }
+            if ($siguiente && $inicioSiguiente > $siguiente->desde) {
+                $mover($siguiente, ['instn_fecha_inicio' => $inicioSiguiente]);
+            }
+            $mover($actual, ['instn_nombre' => $nombre, 'instn_fecha_inicio' => $desde, 'instn_fecha_fin' => $hasta]);
+            if ($anterior && $finAnterior > $anterior->hasta) {
+                $mover($anterior, ['instn_fecha_fin' => $finAnterior]);
+            }
+            if ($siguiente && $inicioSiguiente !== null && $inicioSiguiente < $siguiente->desde) {
+                $mover($siguiente, ['instn_fecha_inicio' => $inicioSiguiente]);
+            }
+
+            $idBitacora = $this->bitacora($actor, 'Modificacion', 'INSTITUCION_EDUCATIVA', $id, 'Error de captura');
+            if ($nombre !== $actual->nombre) {
+                $this->detalle($idBitacora, $id, 'Razón social corregida', $actual->nombre, $nombre);
+            }
+            $periodoTexto = fn (string $n, string $d, ?string $h) => $n.': '.date('d/m/Y', strtotime($d)).' – '.($h ? date('d/m/Y', strtotime($h)) : 'hoy');
+            if ($desde !== $actual->desde || $hasta !== $actual->hasta) {
+                $this->detalle($idBitacora, $id, 'Periodo de la razón social', $periodoTexto($actual->nombre, $actual->desde, $actual->hasta), $periodoTexto($nombre, $desde, $hasta));
+            }
+            if ($anterior && $finAnterior !== $anterior->hasta) {
+                $this->detalle($idBitacora, $id, 'Periodo de la razón social anterior', $periodoTexto($anterior->nombre, $anterior->desde, $anterior->hasta), $periodoTexto($anterior->nombre, $anterior->desde, $finAnterior));
+            }
+            if ($siguiente && $inicioSiguiente !== null && $inicioSiguiente !== $siguiente->desde) {
+                $this->detalle($idBitacora, $id, 'Periodo de la razón social siguiente', $periodoTexto($siguiente->nombre, $siguiente->desde, $siguiente->hasta), $periodoTexto($siguiente->nombre, $inicioSiguiente, $siguiente->hasta));
+            }
         });
     }
 
@@ -686,8 +812,10 @@ class InstitucionService
     }
 
     /**
-     * Consulta base: institución con su razón social vigente, su tipo, su
-     * universidad (con la razón social vigente de esta) y su zona.
+     * Consulta base: institución con su razón social vigente, su tipo, a qué
+     * pertenece (universidad_id y universidad: su padre, que puede ser una
+     * universidad o, para un campus, una facultad; abuela: la universidad de
+     * esa facultad), su ruta ("Universidad › Facultad") y su zona.
      */
     private function consulta(): Builder
     {
@@ -695,6 +823,9 @@ class InstitucionService
             ->join('tipo_institucion_educativa as t', 't.tiie_id_tipo_institucion', '=', 'i.ined_id_tipo_institucion')
             ->leftJoin('institucion_nombre as n', fn ($j) => $j->on('n.instn_id_institucion', '=', 'i.ined_id_institucion_educativa')->whereNull('n.instn_fecha_fin'))
             ->leftJoin('institucion_nombre as np', fn ($j) => $j->on('np.instn_id_institucion', '=', 'i.ined_id_institucion_padre')->whereNull('np.instn_fecha_fin'))
+            ->leftJoin('institucion_educativa as ip', 'ip.ined_id_institucion_educativa', '=', 'i.ined_id_institucion_padre')
+            ->leftJoin('tipo_institucion_educativa as tp', 'tp.tiie_id_tipo_institucion', '=', 'ip.ined_id_tipo_institucion')
+            ->leftJoin('institucion_nombre as na', fn ($j) => $j->on('na.instn_id_institucion', '=', 'ip.ined_id_institucion_padre')->whereNull('na.instn_fecha_fin'))
             ->leftJoin('zona_regional as z', 'z.zore_id_zona_regional', '=', 'i.ined_id_zona_regional')
             ->select([
                 'i.ined_id_institucion_educativa as id',
@@ -702,6 +833,10 @@ class InstitucionService
                 't.tiie_nombre as tipo',
                 'i.ined_id_institucion_padre as universidad_id',
                 'np.instn_nombre as universidad',
+                'tp.tiie_nombre as padre_tipo',
+                'ip.ined_id_institucion_padre as abuela_id',
+                'na.instn_nombre as abuela',
+                DB::raw("concat_ws(' › ', na.instn_nombre, np.instn_nombre) as ruta"),
                 'i.ined_participacion as participacion',
                 'i.ined_num_afiliacion as numero',
                 'i.ined_sector as sector',

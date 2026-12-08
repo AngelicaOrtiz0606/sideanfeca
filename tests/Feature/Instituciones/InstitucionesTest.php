@@ -14,7 +14,8 @@ use Tests\TestCase;
 /**
  * Criterios de M4 (instituciones), lote 1: registro, edición y desactivación.
  * - Afiliada sin número de 7 dígitos o con número repetido: rechazada con mensaje claro.
- * - Matriz que no es universidad: rechazada.
+ * - Matriz: universidad o facultad (un campus no). Tres niveles:
+ *   universidad › facultad › campus.
  * - La zona se sugiere desde la entidad del domicilio y se puede cambiar.
  * - Participación actual y su historial se guardan juntos.
  * - Desactivar conserva el número de afiliación.
@@ -108,33 +109,112 @@ class InstitucionesTest extends TestCase
             ->assertSessionHasErrors(['numero' => 'El número 2607002 ya pertenece a otra institución.']);
     }
 
-    public function test_una_matriz_que_no_es_universidad_se_rechaza(): void
+    public function test_un_campus_no_puede_ser_matriz(): void
     {
         $unam = $this->registrar($this->matriz());
 
-        $this->actingAs($this->admin)->post('/instituciones', ['tipo' => 'Facultad', 'universidad' => $unam, 'razon_social' => 'Facultad Matriz'] + $this->matriz())
-            ->assertSessionHasErrors(['tipo' => 'Solo una universidad puede ser matriz.']);
+        $this->actingAs($this->admin)->post('/instituciones', ['tipo' => 'Campus', 'universidad' => $unam, 'razon_social' => 'Campus Matriz'] + $this->matriz())
+            ->assertSessionHasErrors(['tipo' => 'Solo una universidad o una facultad puede ser matriz.']);
 
         // La base también lo impide, aunque alguien se saltara la pantalla
-        $this->expectExceptionMessage('Solo una universidad puede ser matriz.');
+        $this->expectExceptionMessage('Solo una universidad o una facultad puede ser matriz.');
         DB::table('institucion_educativa')->insert([
             'ined_id_tipo_institucion' => DB::table('tipo_institucion_educativa')->where('tiie_nombre', 'Campus')->value('tiie_id_tipo_institucion'),
-            'ined_id_institucion_padre' => null, 'ined_participacion' => 'Matriz', 'ined_sector' => 'Publica',
+            'ined_id_institucion_padre' => $unam, 'ined_participacion' => 'Matriz', 'ined_sector' => 'Publica',
         ]);
     }
 
-    public function test_facultad_y_campus_necesitan_una_universidad(): void
+    public function test_facultad_y_campus_necesitan_a_que_pertenecer(): void
     {
         $this->actingAs($this->admin)->post('/instituciones', ['tipo' => 'Campus', 'universidad' => ''] + $this->observadora())
-            ->assertSessionHasErrors(['universidad' => 'Elige la universidad a la que pertenece la facultad o el campus.']);
+            ->assertSessionHasErrors(['universidad' => 'Elige a qué pertenece: la universidad de la facultad, o la universidad o facultad del campus.']);
 
-        // El padre debe ser una universidad, no una facultad
+        // Una universidad no pertenece a otra
+        $unam = $this->registrar($this->matriz());
+        $this->actingAs($this->admin)->post('/instituciones', ['universidad' => $unam] + $this->observadora())
+            ->assertSessionHasErrors(['universidad' => 'Una universidad no pertenece a otra institución.']);
+    }
+
+    public function test_una_facultad_pertenece_a_una_universidad_matriz_y_un_campus_tambien_a_una_facultad(): void
+    {
+        $unam = $this->registrar($this->matriz());
+        $fca = $this->registrar($this->afiliada($unam, '2607002', $this->zona(7)));
+        $udg = $this->registrar($this->observadora());
+
+        // Una facultad: solo de una universidad matriz (no de una observadora ni de otra facultad)
+        foreach ([$udg, $fca] as $padre) {
+            $this->actingAs($this->admin)->post('/instituciones', ['razon_social' => 'Facultad de Economía'] + $this->afiliada($padre, '2607010', $this->zona(7)))
+                ->assertSessionHasErrors(['universidad' => 'Una facultad pertenece a una universidad matriz. Si todavía no existe, regístrala primero como universidad matriz.']);
+        }
+
+        // Un campus: de una universidad matriz o de una facultad, pero no de una observadora
+        $this->actingAs($this->admin)->post('/instituciones', ['tipo' => 'Campus', 'razon_social' => 'Campus Norte'] + $this->afiliada($udg, '2607011', $this->zona(7)))
+            ->assertSessionHasErrors(['universidad' => 'Un campus pertenece a una universidad matriz o a una facultad. Si todavía no existe, regístrala primero.']);
+        $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Norte'] + $this->afiliada($unam, '2607011', $this->zona(7)));
+        $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Xalapa'] + $this->afiliada($fca, '2607012', $this->zona(7)));
+
+        // La base tampoco acepta un campus dentro de otro campus
+        $this->expectExceptionMessage('Un campus debe pertenecer a una universidad o a una facultad.');
+        DB::table('institucion_educativa')->insert([
+            'ined_id_tipo_institucion' => DB::table('tipo_institucion_educativa')->where('tiie_nombre', 'Campus')->value('tiie_id_tipo_institucion'),
+            'ined_id_institucion_padre' => $this->idDe('Campus Xalapa'), 'ined_participacion' => 'Observadora', 'ined_sector' => 'Publica',
+            'ined_id_domicilio' => DB::table('institucion_educativa')->where('ined_id_institucion_educativa', $fca)->value('ined_id_domicilio'), 'ined_id_zona_regional' => $this->zona(7),
+        ]);
+    }
+
+    public function test_una_facultad_matriz_agrupa_campus_cada_uno_con_su_numero(): void
+    {
+        $uv = $this->registrar(['razon_social' => 'Universidad Veracruzana'] + $this->matriz());
+        $fca = $this->registrar(['tipo' => 'Facultad', 'universidad' => $uv, 'razon_social' => 'Facultad de Contaduría y Administración'] + $this->matriz());
+        $this->assertDatabaseHas('institucion_educativa', ['ined_id_institucion_educativa' => $fca, 'ined_participacion' => 'Matriz', 'ined_num_afiliacion' => null, 'ined_id_institucion_padre' => $uv]);
+
+        $xalapa = $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Xalapa'] + $this->afiliada($fca, '2606001', $this->zona(6)));
+        $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Coatzacoalcos'] + $this->afiliada($fca, '2606002', $this->zona(6)));
+
+        // La consulta del campus dice su universidad y su facultad; la de la facultad lista sus campus
+        $this->actingAs($this->admin)->get("/instituciones/{$xalapa}")->assertOk()
+            ->assertSeeInOrder(['Universidad', 'Universidad Veracruzana', 'Facultad', 'Facultad de Contaduría y Administración', 'Sector']);
+        $this->actingAs($this->admin)->get("/instituciones/{$fca}?pestana=sedes")->assertOk()
+            ->assertSeeInOrder(['2606002', 'Campus Coatzacoalcos', '2606001', 'Campus Xalapa']);
+
+        // En la lista se ve a qué pertenece cada campus
+        $this->actingAs($this->admin)->get('/instituciones?texto=Campus Xalapa')->assertOk()
+            ->assertSee('Campus · Universidad Veracruzana › Facultad de Contaduría y Administración');
+    }
+
+    public function test_una_universidad_matriz_con_sedes_sigue_siendo_matriz(): void
+    {
         $unam = $this->registrar($this->matriz());
         $this->registrar($this->afiliada($unam, '2607002', $this->zona(7)));
-        $facultad = $this->idDe('Facultad de Contaduría y Administración');
 
-        $this->actingAs($this->admin)->post('/instituciones', ['tipo' => 'Campus', 'universidad' => $facultad] + $this->observadora())
-            ->assertSessionHasErrors(['universidad' => 'Elige una universidad de la lista.']);
+        $this->actingAs($this->admin)->put("/instituciones/{$unam}", ['tipo' => 'Universidad', 'participacion' => 'Observadora', 'correccion_participacion' => '1',
+            'razon_social' => 'Universidad Nacional Autónoma de México', 'sector' => 'Publica', 'colonia' => $this->colonia, 'calle' => 'Av. Universidad', 'num_ext' => '3000', 'zona' => $this->zona(7)])
+            ->assertSessionHasErrors(['participacion' => 'Tiene facultades o campus registrados, así que sigue siendo matriz.']);
+    }
+
+    public function test_una_colonia_que_no_esta_en_la_lista_se_escribe_y_se_guarda_para_ese_codigo_postal(): void
+    {
+        $municipio = (int) DB::table('colonia')->where('colo_id_colonia', $this->colonia)->value('colo_id_alcaldia_municipio');
+        $escrita = ['codigo_postal' => '04510', 'colonia' => "otra-{$municipio}", 'colonia_otra' => '  Copilco   Universidad '];
+
+        // Hay que escribirla, sin textos peligrosos
+        $this->actingAs($this->admin)->post('/instituciones', ['colonia_otra' => ''] + $escrita + $this->observadora())
+            ->assertSessionHasErrors(['colonia_otra' => 'Escribe el nombre de la colonia.']);
+        $this->actingAs($this->admin)->post('/instituciones', ['colonia_otra' => '=HYPERLINK("x")'] + $escrita + $this->observadora())->assertSessionHasErrors('colonia_otra');
+        // El municipio tiene que ser de ese código postal
+        $this->actingAs($this->admin)->post('/instituciones', ['codigo_postal' => '99999'] + $escrita + $this->observadora())
+            ->assertSessionHasErrors(['colonia' => 'Escribe un código postal válido y vuelve a elegir «Otra colonia».']);
+
+        $udg = $this->registrar($escrita + $this->observadora());
+        $colonia = DB::table('colonia')->where('colo_nombre', 'Copilco Universidad')->first();
+        $this->assertSame(['04510', 'M001', $municipio], [$colonia->colo_codigo_postal, $colonia->colo_id_asenta_cpcons, (int) $colonia->colo_id_alcaldia_municipio]);
+        $this->assertSame((int) $colonia->colo_id_colonia, (int) DB::table('domicilio')->where('domi_id_domicilio',
+            DB::table('institucion_educativa')->where('ined_id_institucion_educativa', $udg)->value('ined_id_domicilio'))->value('domi_id_colonia'));
+
+        // Ya aparece en la lista de ese código postal; escrita otra vez (sin acentos ni mayúsculas) no se repite
+        $this->actingAs($this->admin)->getJson('/codigos-postales/04510')->assertJsonFragment(['nombre' => 'Copilco Universidad']);
+        $this->registrar(['razon_social' => 'Universidad del Valle de Prueba', 'colonia_otra' => 'copilco universidad'] + $escrita + $this->observadora());
+        $this->assertSame(1, DB::table('colonia')->where('colo_codigo_postal', '04510')->where('colo_id_asenta_cpcons', 'like', 'M%')->count());
     }
 
     public function test_observadora_sin_numero_y_con_domicilio_y_zona_obligatorios(): void
@@ -201,20 +281,17 @@ class InstitucionesTest extends TestCase
         $this->assertDatabaseHas('institucion_educativa', ['ined_id_institucion_educativa' => $id, 'ined_participacion' => 'Observadora']);
     }
 
-    public function test_el_mismo_nombre_solo_se_repite_en_universidades_distintas(): void
+    public function test_facultades_y_campus_pueden_llamarse_igual_pero_dos_universidades_no(): void
     {
         $unam = $this->registrar($this->matriz());
         $this->registrar($this->afiliada($unam, '2607002', $this->zona(7)));
 
-        // Otra «Facultad de Contaduría y Administración» en la misma universidad: no
-        $this->actingAs($this->admin)->post('/instituciones', ['numero' => '2607003'] + $this->afiliada($unam, '2607003', $this->zona(7)))
-            ->assertSessionHasErrors(['razon_social' => 'Ya existe «Facultad de Contaduría y Administración» en esa universidad.']);
-
-        // En otra universidad sí
-        $otra = $this->registrar(['razon_social' => 'Universidad Autónoma de Prueba'] + $this->matriz());
-        $this->actingAs($this->admin)->post('/instituciones', $this->afiliada($otra, '2607004', $this->zona(7)))->assertSessionHasNoErrors();
+        // Otra «Facultad de Contaduría y Administración» en la misma universidad (otra región): sí
+        $this->actingAs($this->admin)->post('/instituciones', $this->afiliada($unam, '2607003', $this->zona(7)))->assertSessionHasNoErrors();
+        $this->assertSame(2, DB::table('institucion_nombre')->where('instn_nombre', 'Facultad de Contaduría y Administración')->count());
 
         // Dos universidades no se llaman igual (sin importar acentos ni mayúsculas)
+        $this->registrar(['razon_social' => 'Universidad Autónoma de Prueba'] + $this->matriz());
         $this->actingAs($this->admin)->post('/instituciones', ['razon_social' => 'universidad autonoma de prueba'] + $this->matriz())
             ->assertSessionHasErrors(['razon_social' => 'Ya existe la universidad «Universidad Autónoma de Prueba».']);
     }
@@ -327,14 +404,21 @@ class InstitucionesTest extends TestCase
         $this->assertSame(2, DB::table('institucion_educativa')->count());
     }
 
-    public function test_el_buscador_de_universidad_muestra_zona_y_entidad(): void
+    public function test_el_buscador_ofrece_universidades_matrices_y_facultades_con_zona_y_entidad(): void
     {
+        $unam = $this->registrar($this->matriz() + ['colonia' => $this->colonia, 'calle' => 'Av. Universidad', 'num_ext' => '3000', 'zona' => $this->zona(7)]);
+        $this->registrar($this->afiliada($unam, '2607002', $this->zona(7)));
         $this->registrar($this->observadora());
 
         $this->actingAs($this->admin)->get('/instituciones/create')
             ->assertSee('role="combobox"', false)
-            ->assertSee('data-nombre="Universidad de Guadalajara"', false)
-            ->assertSee('data-detalle="Zona 4 · Centro Occidente · Ciudad de México · Observadora"', false);
+            ->assertSee('data-nombre="Universidad Nacional Autónoma de México"', false)
+            ->assertSee('data-detalle="Zona 7 · Ciudad de México · Matriz"', false)
+            // La facultad se ofrece (para un campus), con su universidad
+            ->assertSee('data-detalle="Facultad · Universidad Nacional Autónoma de México · Zona 7 · Ciudad de México · Afiliada"', false)
+            ->assertSee('data-tipo="Facultad"', false)
+            // Una universidad que no es matriz no agrupa sedes
+            ->assertDontSee('data-nombre="Universidad de Guadalajara"', false);
     }
 
     public function test_la_lista_filtra_por_participacion_texto_estado_y_anio(): void

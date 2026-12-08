@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Instituciones;
 
+use App\Http\Requests\Concerns\ValidaColonia;
 use App\Rules\NoRepetidoEnCatalogo;
 use App\Rules\TextoSeguro;
 use App\Services\Instituciones\InstitucionService;
@@ -13,16 +14,22 @@ use Illuminate\Validation\Rule;
 
 /**
  * Registro y edición de una institución (sección 4 del documento):
- * - Matriz: solo universidades; sin número ni universidad padre; domicilio y zona opcionales.
+ * - Matriz: una universidad o una facultad que agrupa a sus sedes; sin número;
+ *   domicilio y zona opcionales.
  * - Afiliada: número de 7 dígitos sin repetirse; domicilio y zona obligatorios.
  * - Observadora: sin número; domicilio y zona obligatorios.
- * - Facultades y campus: deben pertenecer a una universidad.
+ * - Tres niveles: una facultad pertenece a una universidad matriz; un campus,
+ *   a una universidad matriz o a una facultad (campo «universidad»: a qué
+ *   pertenece). Al editar se respeta la que ya tenía.
+ * - Dos universidades no se llaman igual; facultades y campus sí pueden.
  *
  * Al editar, la participación no se cambia aquí (tiene su propia acción con
  * historial): se usa la que la institución tiene hoy.
  */
 class InstitucionRequest extends FormRequest
 {
+    use ValidaColonia;
+
     private ?object $actual = null;
 
     /**
@@ -50,8 +57,7 @@ class InstitucionRequest extends FormRequest
                 Rule::requiredIf(in_array($this->input('tipo'), ['Facultad', 'Campus'], true)),
                 Rule::prohibitedIf($this->input('tipo') === 'Universidad'),
                 'nullable', 'integer',
-                Rule::exists('institucion_educativa', 'ined_id_institucion_educativa')
-                    ->where('ined_id_tipo_institucion', DB::table('tipo_institucion_educativa')->where('tiie_nombre', 'Universidad')->value('tiie_id_tipo_institucion')),
+                Rule::exists('institucion_educativa', 'ined_id_institucion_educativa'),
             ],
             // Al editar se puede corregir (un error de captura); el cambio con historial tiene su propia acción
             'participacion' => [$id === null ? 'required' : 'nullable', Rule::in(InstitucionService::PARTICIPACIONES)],
@@ -69,7 +75,7 @@ class InstitucionRequest extends FormRequest
             'sector' => ['required', Rule::in(array_keys(InstitucionService::SECTORES))],
             'sitio_web' => ['nullable', 'string', 'max:200', 'url:http,https'],
             'zona' => [Rule::requiredIf($participacion !== 'Matriz'), 'nullable', 'integer', Rule::exists('zona_regional', 'zore_id_zona_regional')],
-            'colonia' => [Rule::requiredIf($conDomicilio), 'nullable', 'integer', Rule::exists('colonia', 'colo_id_colonia')],
+            ...$this->reglasDeColonia($conDomicilio),
             'calle' => [Rule::requiredIf($conDomicilio), 'nullable', 'string', new TextoSeguro, 'max:100'],
             'num_ext' => [Rule::requiredIf($conDomicilio), 'nullable', 'string', new TextoSeguro, 'max:20'],
             'num_int' => ['nullable', 'string', new TextoSeguro, 'max:60'],
@@ -80,35 +86,46 @@ class InstitucionRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
-                if ($this->participacion() === 'Matriz' && $this->input('tipo') !== 'Universidad' && ! $validator->errors()->has('tipo')) {
-                    $validator->errors()->add('tipo', 'Solo una universidad puede ser matriz.');
+                $instituciones = app(InstitucionService::class);
+                $tipo = $this->input('tipo');
+                $actual = $this->actual();
+
+                if ($this->participacion() === 'Matriz' && $tipo === 'Campus' && ! $validator->errors()->has('tipo')) {
+                    $validator->errors()->add('tipo', 'Solo una universidad o una facultad puede ser matriz.');
                 }
 
                 $id = $this->idInstitucion();
-                if ($id !== null && (int) $this->input('universidad') === $id) {
+                $padre = (int) $this->input('universidad');
+                if ($id !== null && $padre === $id) {
                     $validator->errors()->add('universidad', 'Una institución no puede pertenecer a sí misma.');
-                }
-
-                // El mismo nombre solo se repite en universidades distintas (dos facultades de
-                // Contaduría, cada una de su universidad); dos universidades no se llaman igual
-                if (! $validator->errors()->has('razon_social') && is_string($this->input('razon_social'))) {
-                    $padre = $this->input('tipo') === 'Universidad' ? null : ((int) $this->input('universidad') ?: null);
-                    $repetida = app(InstitucionService::class)->nombreRepetido(TextoCatalogo::limpiar($this->input('razon_social')), $padre, $id);
-                    if ($repetida !== null) {
-                        $validator->errors()->add('razon_social', $padre === null
-                            ? "Ya existe la universidad «{$repetida}»."
-                            : "Ya existe «{$repetida}» en esa universidad.");
+                } elseif (in_array($tipo, ['Facultad', 'Campus'], true) && $padre > 0 && ! $validator->errors()->has('universidad')) {
+                    $motivo = $instituciones->motivoParaNoPertenecer($tipo, $padre, $actual?->universidad_id);
+                    if ($motivo !== null) {
+                        $validator->errors()->add('universidad', $motivo);
                     }
                 }
 
+                // Dos universidades no se llaman igual; facultades y campus sí (una en cada región)
+                if ($tipo === 'Universidad' && ! $validator->errors()->has('razon_social') && is_string($this->input('razon_social'))) {
+                    $repetida = $instituciones->universidadRepetida(TextoCatalogo::limpiar($this->input('razon_social')), $id);
+                    if ($repetida !== null) {
+                        $validator->errors()->add('razon_social', "Ya existe la universidad «{$repetida}».");
+                    }
+                }
+
+                // Una universidad matriz con sedes sigue siendo matriz: sus facultades dependen de ella
+                if ($actual !== null && $actual->tipo === 'Universidad' && $actual->participacion === 'Matriz'
+                    && $this->participacion() !== 'Matriz' && $instituciones->cuantasSedes($actual->id) > 0) {
+                    $validator->errors()->add('participacion', 'Tiene facultades o campus registrados, así que sigue siendo matriz.');
+                }
+
                 // Cambiar la participación al editar es corregir un error de captura: se confirma
-                $actual = $this->actual();
                 if ($actual !== null && $this->participacion() !== $actual->participacion && ! $this->boolean('correccion_participacion')) {
                     $validator->errors()->add('correccion_participacion', 'Confirma que la participación se capturó mal. Si la institución fue aprobada como afiliada, usa «Pasar a afiliada».');
                 }
 
                 if ($actual !== null && $this->input('tipo') !== $actual->tipo && ! $validator->errors()->has('tipo')) {
-                    $motivo = app(InstitucionService::class)->motivoParaNoCambiarTipo($actual);
+                    $motivo = $instituciones->motivoParaNoCambiarTipo($actual);
                     if ($motivo !== null) {
                         $validator->errors()->add('tipo', $motivo);
                     }
@@ -124,9 +141,9 @@ class InstitucionRequest extends FormRequest
     {
         return [
             'tipo.required' => 'Elige el tipo de institución.',
-            'universidad.required' => 'Elige la universidad a la que pertenece la facultad o el campus.',
-            'universidad.prohibited' => 'Una universidad no pertenece a otra universidad.',
-            'universidad.exists' => 'Elige una universidad de la lista.',
+            'universidad.required' => 'Elige a qué pertenece: la universidad de la facultad, o la universidad o facultad del campus.',
+            'universidad.prohibited' => 'Una universidad no pertenece a otra institución.',
+            'universidad.exists' => 'Elige una institución de la lista.',
             'participacion.required' => 'Elige la participación: matriz, afiliada u observadora.',
             'desde.required' => 'Escribe desde cuándo participa.',
             'desde.before_or_equal' => 'La fecha desde la que participa no puede ser futura.',
@@ -138,8 +155,7 @@ class InstitucionRequest extends FormRequest
             'sector.required' => 'Elige el sector: pública o privada.',
             'sitio_web.url' => 'El sitio web debe empezar con http:// o https://, por ejemplo https://www.unam.mx.',
             'zona.required' => 'Elige la zona regional.',
-            'colonia.required' => 'Escribe el código postal y elige la colonia.',
-            'colonia.exists' => 'Elige una colonia de la lista.',
+            ...$this->mensajesDeColonia(),
             'calle.required' => 'Escribe la calle.',
             'num_ext.required' => 'Escribe el número exterior.',
         ];
@@ -167,7 +183,7 @@ class InstitucionRequest extends FormRequest
             'sitio_web' => ($datos['sitio_web'] ?? null) ?: null,
             'zona' => isset($datos['zona']) ? (int) $datos['zona'] : null,
             'domicilio' => $conDomicilio ? [
-                'colonia' => (int) $datos['colonia'],
+                'colonia' => $this->coloniaElegida($datos),
                 'calle' => TextoCatalogo::limpiar($datos['calle']),
                 'num_ext' => TextoCatalogo::limpiar($datos['num_ext']),
                 'num_int' => TextoCatalogo::limpiar($datos['num_int'] ?? null) ?: null,
