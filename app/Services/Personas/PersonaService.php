@@ -244,9 +244,12 @@ class PersonaService
                 }
             }
             // Corregir la fecha de inicio (un error de captura): no hay función de la base para esto;
-            // se actualiza aquí y se registra en la bitácora con sus fechas
+            // se guarda junto con su fin (si también cambió) y se registra en la bitácora con sus fechas
             foreach ($designaciones['inicio'] ?? [] as $designacion => $desde) {
-                if (($error = $servicio->corregirInicio($actor, $designacion, $desde)) !== null) {
+                $hasta = $designaciones['terminar'][$designacion]
+                    ?? DB::table('designacion')->where('desi_id_designacion', $designacion)->value('desi_fecha_fin');
+                unset($designaciones['terminar'][$designacion]);
+                if (($error = $servicio->corregirFechas($actor, $designacion, $desde, $hasta)) !== null) {
                     throw ValidationException::withMessages(["existentes.{$designacion}.desde" => $error]);
                 }
             }

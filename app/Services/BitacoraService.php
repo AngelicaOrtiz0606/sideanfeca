@@ -473,7 +473,8 @@ class BitacoraService
             'ZONA_REGIONAL' => fn (Collection $ids) => DB::table('zona_regional')
                 ->whereIn('zore_id_zona_regional', $ids)->pluck('zore_nombre', 'zore_id_zona_regional'),
             'ENTIDAD_FEDERATIVA' => fn (Collection $ids) => DB::table('entidad_federativa')
-                ->whereIn('enfe_id_entidad_federativa', $ids)->pluck('enfe_nombre', 'enfe_id_entidad_federativa'),
+                ->whereIn('enfe_id_entidad_federativa', $ids)->selectRaw('enfe_id_entidad_federativa, coalesce(enfe_nombre_en_zona, enfe_nombre) as nombre')
+                ->pluck('nombre', 'enfe_id_entidad_federativa'),
             'NIVEL_ACADEMICO' => fn (Collection $ids) => DB::table('nivel_academico')
                 ->whereIn('niac_id_nivel_academico', $ids)->pluck('niac_nombre', 'niac_id_nivel_academico'),
             'CARGO' => fn (Collection $ids) => DB::table('cargo')

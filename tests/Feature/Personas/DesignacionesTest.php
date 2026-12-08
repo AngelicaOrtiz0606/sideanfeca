@@ -136,6 +136,58 @@ class DesignacionesTest extends TestCase
         $this->actingAs($this->admin)->get("/personas/{$this->persona}?pestana=designaciones")->assertSee('Terminada');
     }
 
+    public function test_corregir_las_fechas_desde_su_historial_recorta_a_quien_estuvo_justo_antes(): void
+    {
+        $teresa = $this->designacion();
+        $direccion = "/personas/{$this->persona}/designaciones/{$teresa}/fechas";
+        $this->actingAs($this->admin)->get("/personas/{$this->persona}?pestana=designaciones")->assertOk()
+            ->assertSee('data-abrir-dialogo="dialogo-fechas"', false)
+            ->assertSee('data-accion="'.url($direccion).'"', false)->assertSeeText('Corregir fechas');
+
+        // Vigente: solo su inicio (para terminarla está «Terminar designación»)
+        $this->actingAs($this->admin)->from("/personas/{$this->persona}")->patch($direccion, ['desde' => '2023-06-01', 'hasta' => '2025-01-01'])
+            ->assertSessionHasErrorsIn('fechas', ['hasta' => 'Sigue en el puesto: para registrar que lo deja, usa «Terminar designación».']);
+        $this->actingAs($this->admin)->patch($direccion, ['desde' => now()->addDay()->toDateString()])->assertSessionHasErrorsIn('fechas', 'desde');
+
+        // Laura ocupó la presidencia justo antes: hasta el día anterior al inicio de Teresa
+        $otra = (int) DB::table('persona')->insertGetId(['pers_nombre' => 'Laura', 'pers_primer_apellido' => 'Pérez', 'pers_genero' => 'F',
+            'pers_id_organizacion' => DB::table('persona')->where('pers_id_persona', $this->persona)->value('pers_id_organizacion')], 'pers_id_persona');
+        $puesto = (int) DB::table('designacion')->where('desi_id_designacion', $teresa)->value('desi_id_puesto');
+        $laura = (int) DB::table('designacion')->insertGetId(['desi_id_puesto' => $puesto, 'desi_id_persona' => $otra, 'desi_fecha_inicio' => '2020-01-01', 'desi_fecha_fin' => '2023-12-31'], 'desi_id_designacion');
+
+        // Teresa en realidad empezó el 15/11/2023: Laura termina el 14/11/2023
+        $this->actingAs($this->admin)->patch($direccion, ['desde' => '2023-11-15'])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('estado', 'Se corrigieron las fechas de la designación. Queda en la bitácora como error de captura.');
+        $this->assertSame(['2023-11-15', null], $this->fechas($teresa));
+        $this->assertSame(['2020-01-01', '2023-11-14'], $this->fechas($laura));
+        $linea = app(BitacoraService::class)->recientes(1)->first();
+        $this->assertSame(['modificó', 'Error de captura', ['Fecha de inicio: 01/01/2024 → 15/11/2023']], [$linea['verbo'], $linea['motivo'], $linea['detalles']]);
+
+        // Si Laura se quedaría sin días, no se guarda nada y se dice por qué
+        $this->actingAs($this->admin)->from("/personas/{$this->persona}")->patch($direccion, ['desde' => '2019-06-01'])
+            ->assertRedirect("/personas/{$this->persona}")
+            ->assertSessionHasErrorsIn('fechas', ['desde' => 'Quien ocupaba el puesto antes se quedaría sin días: corrige primero su designación.']);
+        $this->assertSame(['2023-11-15', null], $this->fechas($teresa));
+        $this->assertSame(['2020-01-01', '2023-11-14'], $this->fechas($laura));
+
+        // La de Laura ya terminó: se corrigen inicio y último día; Teresa (la siguiente) se recorta si se encima
+        $this->actingAs($this->admin)->patch("/personas/{$otra}/designaciones/{$laura}/fechas", ['desde' => '2019-01-01', 'hasta' => '2023-12-31'])->assertSessionHasNoErrors();
+        $this->assertSame(['2019-01-01', '2023-12-31'], $this->fechas($laura));
+        $this->assertSame(['2024-01-01', null], $this->fechas($teresa));
+        $this->actingAs($this->admin)->patch("/personas/{$otra}/designaciones/{$laura}/fechas", ['desde' => '2019-01-01'])
+            ->assertSessionHasErrorsIn('fechas', ['hasta' => 'Escribe su último día en el puesto. Si la designación fue un error, bórrala.']);
+
+        // Al reabrirse por un error, la ventana conserva lo escrito y sabe a cuál se refería
+        // (sin revisar antes la sesión: esa revisión de la prueba vacía los errores guardados)
+        $this->actingAs($this->admin)->from("/personas/{$this->persona}?pestana=designaciones")
+            ->patch($direccion, ['_id' => $teresa, 'desde' => '2018-06-01']);
+        $pagina = $this->actingAs($this->admin)->get("/personas/{$this->persona}?pestana=designaciones")
+            ->assertSeeText('Quien ocupaba el puesto antes se quedaría sin días: corrige primero su designación.')
+            ->assertSee('action="'.url($direccion).'"', false)->assertSee('value="2018-06-01"', false)->getContent();
+        $this->assertMatchesRegularExpression('/<dialog id="dialogo-fechas"[^>]*data-abrir-al-cargar/', $pagina);
+    }
+
     public function test_borrar_la_designacion_erronea_pide_motivo_y_cuida_que_no_se_quede_sin_ninguna(): void
     {
         $primera = $this->designacion();
@@ -228,6 +280,16 @@ class DesignacionesTest extends TestCase
             'pertenencia' => 'organizacion', 'organizacion' => DB::table('persona')->where('pers_id_persona', $this->persona)->value('pers_id_organizacion'),
             'grados' => [], 'correo' => 'teresa@caceca.org', 'telefono' => ['lada' => '55', 'valor' => '56228300', 'extension' => ''], 'contactos' => [],
         ]);
+    }
+
+    /**
+     * @return array{0: string, 1: ?string}
+     */
+    private function fechas(int $designacion): array
+    {
+        $fila = DB::table('designacion')->where('desi_id_designacion', $designacion)->first();
+
+        return [$fila->desi_fecha_inicio, $fila->desi_fecha_fin];
     }
 
     private function designacion(): int

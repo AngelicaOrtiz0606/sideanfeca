@@ -2,7 +2,8 @@
     Domicilio con el catálogo de SEPOMEX: al escribir los 5 números del código
     postal se llenan la entidad y el municipio, y aparece la lista de colonias.
     La zona se sugiere desde la entidad y se puede cambiar
-    (resources/js/modulos/domicilio.js).
+    (resources/js/modulos/domicilio.js). Si la colonia no está en la lista,
+    se elige «Otra colonia» y se escribe (se guarda solo para ese código postal).
 
     Props:
       domicilio   datos actuales (DomicilioService::datos) o null
@@ -18,6 +19,8 @@
 @php
     $cp = old('codigo_postal', $domicilio?->codigo_postal);
     $coloniaElegida = (int) old('colonia', $domicilio?->colonia_id);
+    // Reabierto tras un error con «Otra colonia»: se conserva lo escrito
+    $otraElegida = str_starts_with((string) old('colonia'), 'otra-') ? (string) old('colonia') : null;
     $zonaElegida = (int) old('zona', $zona);
 @endphp
 
@@ -63,6 +66,8 @@
                     @if ($errors->has('colonia')) aria-invalid="true" @endif>
                 @if ($domicilio)
                     <option value="{{ $domicilio->colonia_id }}" selected>{{ $domicilio->colonia }}</option>
+                @elseif ($otraElegida)
+                    <option value="{{ $otraElegida }}" selected>Otra colonia (escribirla)</option>
                 @elseif ($coloniaElegida)
                     {{-- Reabierto tras un error: se conserva la colonia elegida mientras se recargan las demás --}}
                     <option value="{{ $coloniaElegida }}" selected>Cargando colonias…</option>
@@ -71,6 +76,16 @@
                 @endif
             </select>
             <p class="campo__retro" data-tipo="error" data-retro-cp hidden></p>
+            <p class="campo__ayuda">¿No aparece? Elige «Otra colonia» al final de la lista y escríbela.</p>
+        </div>
+
+        {{-- Otra colonia, escrita a mano (solo si se eligió «Otra colonia») --}}
+        <div class="campo campo--completo" data-colonia-otra @unless ($otraElegida) hidden @endunless>
+            <label for="colonia_otra" class="campo__etiqueta">Nombre de la colonia <x-obligatorio /></label>
+            <input id="colonia_otra" name="colonia_otra" type="text" maxlength="100" data-texto-seguro
+                   class="campo__entrada" value="{{ old('colonia_otra') }}" @disabled(! $otraElegida) @required($otraElegida)
+                   @if ($errors->has('colonia_otra')) aria-invalid="true" @endif>
+            <p class="campo__ayuda">Se guarda solo para este código postal; el catálogo de Correos no cambia.</p>
         </div>
 
         @if ($zonas !== null)

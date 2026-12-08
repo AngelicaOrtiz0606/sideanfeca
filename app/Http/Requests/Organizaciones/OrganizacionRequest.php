@@ -2,11 +2,11 @@
 
 namespace App\Http\Requests\Organizaciones;
 
+use App\Http\Requests\Concerns\ValidaColonia;
 use App\Rules\NoRepetidoEnCatalogo;
 use App\Rules\TextoSeguro;
 use App\Support\TextoCatalogo;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 /**
  * Registro y edición de una organización: nombre (sin repetirse, sin importar
@@ -14,6 +14,8 @@ use Illuminate\Validation\Rule;
  */
 class OrganizacionRequest extends FormRequest
 {
+    use ValidaColonia;
+
     public function authorize(): bool
     {
         return true; // El privilegio ya lo revisa la ruta (can:gestionar_instituciones)
@@ -30,7 +32,7 @@ class OrganizacionRequest extends FormRequest
             'nombre' => ['required', 'string', new TextoSeguro, 'max:150',
                 new NoRepetidoEnCatalogo('organizacion', 'orga_nombre', 'orga_id_organizacion', $id === null ? null : (int) $id, 'Ya existe la organización «:existente».')],
             'sitio_web' => ['nullable', 'string', 'max:200', 'url:http,https'],
-            'colonia' => ['required', 'integer', Rule::exists('colonia', 'colo_id_colonia')],
+            ...$this->reglasDeColonia(true),
             'calle' => ['required', 'string', new TextoSeguro, 'max:100'],
             'num_ext' => ['required', 'string', new TextoSeguro, 'max:20'],
             'num_int' => ['nullable', 'string', new TextoSeguro, 'max:60'],
@@ -46,15 +48,14 @@ class OrganizacionRequest extends FormRequest
             'nombre.required' => 'Escribe el nombre de la organización.',
             'nombre.max' => 'El nombre puede tener hasta 150 caracteres.',
             'sitio_web.url' => 'El sitio web debe empezar con http:// o https://, por ejemplo https://www.caceca.org.',
-            'colonia.required' => 'Escribe el código postal y elige la colonia.',
-            'colonia.exists' => 'Elige una colonia de la lista.',
+            ...$this->mensajesDeColonia(),
             'calle.required' => 'Escribe la calle.',
             'num_ext.required' => 'Escribe el número exterior.',
         ];
     }
 
     /**
-     * @return array{nombre: string, sitio_web: ?string, domicilio: array{colonia: int, calle: string, num_ext: string, num_int: ?string}}
+     * @return array{nombre: string, sitio_web: ?string, domicilio: array{colonia: int|array<string, mixed>, calle: string, num_ext: string, num_int: ?string}}
      */
     public function datos(): array
     {
@@ -64,7 +65,7 @@ class OrganizacionRequest extends FormRequest
             'nombre' => TextoCatalogo::limpiar($datos['nombre']),
             'sitio_web' => ($datos['sitio_web'] ?? null) ?: null,
             'domicilio' => [
-                'colonia' => (int) $datos['colonia'],
+                'colonia' => $this->coloniaElegida($datos),
                 'calle' => TextoCatalogo::limpiar($datos['calle']),
                 'num_ext' => TextoCatalogo::limpiar($datos['num_ext']),
                 'num_int' => TextoCatalogo::limpiar($datos['num_int'] ?? null) ?: null,

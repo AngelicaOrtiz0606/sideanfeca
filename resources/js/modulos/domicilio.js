@@ -5,6 +5,8 @@
  * colonias, municipio, entidad y zona: se llenan la entidad y el municipio,
  * aparece la lista de colonias y se sugiere la zona (si la persona no la
  * cambió a mano). Todo se escribe como texto, nunca como HTML.
+ * Al final de la lista va «Otra colonia» (una por municipio si el código
+ * postal abarca varios): al elegirla aparece el campo para escribirla.
  */
 document.querySelectorAll('[data-domicilio]').forEach((bloque) => {
     const cp = bloque.querySelector('[data-codigo-postal]');
@@ -13,6 +15,8 @@ document.querySelectorAll('[data-domicilio]').forEach((bloque) => {
     const municipio = bloque.querySelector('[data-municipio]');
     const zona = bloque.querySelector('[data-zona]');
     const retro = bloque.querySelector('[data-retro-cp]');
+    const otra = bloque.querySelector('[data-colonia-otra]');
+    const otraTexto = otra?.querySelector('input');
     const url = bloque.dataset.urlCodigoPostal;
     let zonaManual = false;
     let ultimo = '';
@@ -27,6 +31,18 @@ document.querySelectorAll('[data-domicilio]').forEach((bloque) => {
         return elemento;
     };
 
+    // «Otra colonia»: se muestra (y se exige) el campo para escribirla
+    const revisarOtra = () => {
+        if (!otra) {
+            return;
+        }
+        const escrita = colonias.value.startsWith('otra-');
+        otra.hidden = !escrita;
+        otraTexto.disabled = !escrita;
+        otraTexto.required = escrita;
+    };
+    colonias.addEventListener('change', revisarOtra);
+
     const avisar = (texto) => {
         retro.textContent = texto;
         retro.hidden = texto === '';
@@ -36,6 +52,7 @@ document.querySelectorAll('[data-domicilio]').forEach((bloque) => {
         colonias.replaceChildren(opcion('', texto));
         entidad.textContent = '—';
         municipio.textContent = '—';
+        revisarOtra();
     };
 
     const buscar = async (codigo, conservar) => {
@@ -66,6 +83,10 @@ document.querySelectorAll('[data-domicilio]').forEach((bloque) => {
             const lista = [opcion('', 'Elige la colonia')];
             grupos.forEach((grupo) => {
                 const opciones = grupo.colonias.map((colonia) => opcion(colonia.id, colonia.nombre, String(colonia.id) === conservar));
+                if (otra) {
+                    const valor = `otra-${grupo.municipio_id}`;
+                    opciones.push(opcion(valor, grupos.length > 1 ? `Otra colonia en ${grupo.municipio} (escribirla)` : 'Otra colonia (escribirla)', valor === conservar));
+                }
                 if (grupos.length > 1) {
                     const conjunto = document.createElement('optgroup');
                     conjunto.label = grupo.municipio;
@@ -93,6 +114,7 @@ document.querySelectorAll('[data-domicilio]').forEach((bloque) => {
         colonias.dispatchEvent(new Event('change', { bubbles: true }));
         zona?.dispatchEvent(new Event('input', { bubbles: true }));
     };
+    revisarOtra();
 
     cp.addEventListener('input', () => {
         cp.value = cp.value.replace(/\D/g, '').slice(0, 5);

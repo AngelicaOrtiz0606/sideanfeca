@@ -1,9 +1,11 @@
 {{--
-    Consulta de una institución (solo lectura), por pestañas: General,
+    Consulta de una institución (solo lectura, salvo el historial), por pestañas: General,
     Personas (de hoy y anteriores), Participación, Razón social y, si es
-    universidad, Sedes. Todo se cambia
+    universidad, Sedes (sus facultades y campus) o, si es facultad, Campus. Todo se cambia
     desde "Editar", que abre el mismo formulario del registro ya lleno.
     Las pestañas son enlaces (?pestana=…); pestanas.js las cambia sin recargar.
+    Cada razón social del historial se puede corregir (error de captura) con
+    el lápiz: su texto y sus fechas.
 --}}
 @extends('layouts.admin')
 
@@ -68,9 +70,16 @@
                             <dt>Tipo</dt>
                             <dd>{{ $institucion->tipo }}</dd>
                         </div>
-                        @if ($institucion->universidad)
+                        {{-- A qué pertenece: su universidad y, si es campus de una facultad, también la facultad --}}
+                        @if ($institucion->abuela)
                             <div>
                                 <dt>Universidad</dt>
+                                <dd><a href="{{ route('instituciones.show', $institucion->abuela_id) }}" class="ficha__enlace">{{ $institucion->abuela }}</a></dd>
+                            </div>
+                        @endif
+                        @if ($institucion->universidad)
+                            <div>
+                                <dt>{{ $institucion->padre_tipo ?? 'Universidad' }}</dt>
                                 <dd><a href="{{ route('instituciones.show', $institucion->universidad_id) }}" class="ficha__enlace">{{ $institucion->universidad }}</a></dd>
                             </div>
                         @endif
@@ -147,8 +156,14 @@
                         <li @class(['linea-tiempo__item', 'linea-tiempo__item--actual' => $nombre->hasta === null])>
                             <span class="linea-tiempo__titulo">
                                 <span class="linea-tiempo__nombre">{{ $nombre->nombre }}</span>
-                                @if ($nombre->hasta === null)
-                                @endif
+                                <button type="button" class="accion accion--editar"
+                                        data-abrir-dialogo="dialogo-razon-social"
+                                        data-accion="{{ route('instituciones.razones-sociales.corregir', [$institucion->id, $nombre->id]) }}"
+                                        data-con-fin="{{ $nombre->hasta ? '1' : '0' }}"
+                                        data-valores="{{ json_encode(['_id' => $nombre->id, 'nombre' => $nombre->nombre, 'desde' => $nombre->desde, 'hasta' => $nombre->hasta]) }}">
+                                    <x-icono nombre="lapiz" />
+                                    <span class="accion__texto">Corregir <span class="solo-lectores">{{ $nombre->nombre }}</span></span>
+                                </button>
                             </span>
                             <span class="linea-tiempo__fechas">
                                 {{ $fecha($nombre->desde) }} – {{ $nombre->hasta ? $fecha($nombre->hasta) : 'hoy' }}
@@ -217,13 +232,13 @@
             <section id="panel-sedes" class="pestanas__panel" role="tabpanel" aria-labelledby="pestana-sedes" @if ($pestana !== 'sedes') hidden @endif>
                 <div class="tarjeta tarjeta--tabla">
                     @if ($sedes->isEmpty())
-                        <p class="vacio vacio--en-tabla">No tiene facultades ni campus registrados.</p>
+                        <p class="vacio vacio--en-tabla">{{ $institucion->tipo === 'Facultad' ? 'No tiene campus registrados.' : 'No tiene facultades ni campus registrados.' }}</p>
                     @else
                         <table class="tabla">
                             <thead>
                                 <tr>
                                     <th scope="col">Número</th>
-                                    <th scope="col">Facultad o campus</th>
+                                    <th scope="col">{{ $institucion->tipo === 'Facultad' ? 'Campus' : 'Facultad o campus' }}</th>
                                     <th scope="col">Participación</th>
                                     <th scope="col">Estado</th>
                                 </tr>
@@ -238,7 +253,7 @@
                                                 <span class="tabla__vacio" aria-label="Sin número">—</span>
                                             @endif
                                         </td>
-                                        <th scope="row" data-etiqueta="Facultad o campus">
+                                        <th scope="row" data-etiqueta="{{ $institucion->tipo === 'Facultad' ? 'Campus' : 'Facultad o campus' }}">
                                             <a href="{{ route('instituciones.show', $sede->id) }}" class="tabla__principal tabla__enlace">{{ $sede->nombre }}</a>
                                             <span class="tabla__detalle">{{ $sede->tipo }}</span>
                                         </th>
@@ -260,4 +275,17 @@
         @endif
     </div>
 
+    @php
+        $conErrorDeRazon = $errors->getBag('razon')->any() ? $nombres->firstWhere('id', (int) old('_id')) : null;
+    @endphp
+    @include('catalogos._dialogo-corregir-fechas', [
+        'dialogo' => 'dialogo-razon-social',
+        'bolsa' => 'razon',
+        'titulo' => 'Corregir razón social del historial',
+        'texto' => 'Solo para un error de captura: cómo está escrita o sus fechas. Si la institución de verdad cambió de nombre, usa «Registrar cambio de nombre» en Editar.',
+        'ayuda' => 'Las razones sociales van una tras otra: al mover el inicio se mueve el fin de la anterior, y al mover el último día se mueve el inicio de la siguiente. Queda en la bitácora como error de captura.',
+        'campoNombre' => 'Razón social',
+        'accion' => $conErrorDeRazon ? route('instituciones.razones-sociales.corregir', [$institucion->id, $conErrorDeRazon->id]) : '',
+        'conFin' => (bool) $conErrorDeRazon?->hasta,
+    ])
 @endsection

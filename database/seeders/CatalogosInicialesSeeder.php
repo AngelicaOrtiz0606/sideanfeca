@@ -52,7 +52,7 @@ class CatalogosInicialesSeeder extends Seeder
 
     private function cargarEntidades(): void
     {
-        // [clave INEGI, nombre, número de zona regional]
+        // [clave INEGI, nombre, número de zona regional, nombre en las pantallas de zonas (opcional)]
         $entidades = [
             ['02', 'Baja California', 1],
             ['03', 'Baja California Sur', 1],
@@ -72,7 +72,7 @@ class CatalogosInicialesSeeder extends Seeder
 
             ['06', 'Colima', 4],
             ['11', 'Guanajuato', 4],
-            ['14', 'Jalisco', 4],
+            ['14', 'Jalisco', 4, 'Guadalajara'],
             ['16', 'Michoacán', 4],
             ['18', 'Nayarit', 4],
 
@@ -98,11 +98,13 @@ class CatalogosInicialesSeeder extends Seeder
         $zonaIds = DB::table('zona_regional')->pluck('zore_id_zona_regional', 'zore_numero');
 
         $existentes = DB::table('entidad_federativa')->pluck('enfe_clave')->map(fn ($c) => trim((string) $c))->all();
-        foreach ($entidades as [$clave, $nombre, $zona]) {
+        foreach ($entidades as $entidad) {
+            [$clave, $nombre, $zona] = $entidad;
             if (! in_array($clave, $existentes, true)) {
                 DB::table('entidad_federativa')->insert([
                     'enfe_clave' => $clave,
                     'enfe_nombre' => $nombre,
+                    'enfe_nombre_en_zona' => $entidad[3] ?? null,
                     'enfe_id_zona_regional' => $zonaIds[$zona],
                 ]);
             }

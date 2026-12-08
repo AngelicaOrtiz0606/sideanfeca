@@ -77,8 +77,11 @@ Route::middleware(['auth', 'auth.session', 'cuenta.activa'])->group(function () 
 
     // Instituciones (M4): pantalla propia para registrar, consultar y editar
     Route::middleware(Privilegio::GestionarInstituciones->middleware())->group(function () {
+        Route::get('/instituciones/csv', [InstitucionController::class, 'csv'])->name('instituciones.csv');
         Route::patch('/instituciones/{institucion}/estado', [InstitucionController::class, 'cambiarEstado'])->name('instituciones.estado');
         Route::patch('/instituciones/{institucion}/razon-social', [InstitucionController::class, 'cambiarRazonSocial'])->name('instituciones.razon-social');
+        Route::patch('/instituciones/{institucion}/razones-sociales/{periodo}', [InstitucionController::class, 'corregirRazonSocial'])
+            ->whereNumber('periodo')->name('instituciones.razones-sociales.corregir');
         Route::patch('/instituciones/{institucion}/participacion', [InstitucionController::class, 'cambiarParticipacion'])->name('instituciones.participacion');
         Route::resource('instituciones', InstitucionController::class)
             ->parameters(['instituciones' => 'institucion'])
@@ -121,6 +124,8 @@ Route::middleware(['auth', 'auth.session', 'cuenta.activa'])->group(function () 
         Route::post('/personas/{persona}/designaciones', [DesignacionController::class, 'store'])->name('personas.designaciones.store');
         Route::patch('/personas/{persona}/designaciones/{designacion}/terminar', [DesignacionController::class, 'terminar'])
             ->whereNumber('designacion')->name('personas.designaciones.terminar');
+        Route::patch('/personas/{persona}/designaciones/{designacion}/fechas', [DesignacionController::class, 'corregirFechas'])
+            ->whereNumber('designacion')->name('personas.designaciones.fechas');
         Route::delete('/personas/{persona}/designaciones/{designacion}', [DesignacionController::class, 'destroy'])
             ->whereNumber('designacion')->name('personas.designaciones.destroy');
     });

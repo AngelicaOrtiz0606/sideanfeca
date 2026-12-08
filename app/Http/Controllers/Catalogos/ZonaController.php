@@ -94,7 +94,7 @@ class ZonaController extends Controller
             ->selectRaw('m.almu_id_entidad_federativa as entidad, count(*) as total')
             ->pluck('total', 'entidad');
 
-        return EntidadFederativa::query()->with('zona')->orderBy('enfe_nombre')->get()
+        return EntidadFederativa::query()->with('zona')->ordenadasEnZona()->get()
             ->each(fn (EntidadFederativa $e) => $e->setAttribute('instituciones', (int) ($instituciones[$e->enfe_id_entidad_federativa] ?? 0)));
     }
 }

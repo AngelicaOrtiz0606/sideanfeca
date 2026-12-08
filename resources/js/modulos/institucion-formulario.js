@@ -1,8 +1,9 @@
 /*
  * Formulario de institución ([data-institucion]): muestra solo lo que aplica.
  * - Al registrar se avanza paso a paso: tipo → participación → lo demás.
- * - Universidad padre: solo para facultad o campus.
- * - Matriz: solo para universidad (si no, se desactiva esa opción).
+ * - A qué pertenece: solo para facultad (una universidad matriz) o campus
+ *   (una universidad matriz o una facultad); el buscador ofrece solo esas.
+ * - Matriz: solo para universidad o facultad (en un campus se desactiva).
  * - Número de afiliación: solo para afiliada.
  * - Domicilio y zona: obligatorios, salvo para una matriz.
  * - Al editar, si se cambia la participación se pide confirmar que es una
@@ -28,7 +29,7 @@ if (formulario) {
 
     const actualizar = () => {
         const tipo = tipos.find((r) => r.checked)?.value ?? '';
-        const matrizPosible = tipo === '' || tipo === 'Universidad';
+        const matrizPosible = tipo !== 'Campus';
 
         const matriz = participaciones.find((r) => r.value === 'Matriz');
         if (matriz) {
@@ -57,6 +58,19 @@ if (formulario) {
         }
 
         mostrar('[data-solo-con-universidad]', tipo === 'Facultad' || tipo === 'Campus');
+
+        // A qué pertenece: la etiqueta, la ayuda y las opciones dependen del tipo
+        const pertenencia = formulario.querySelector('[data-pertenencia]');
+        if (pertenencia && (tipo === 'Facultad' || tipo === 'Campus')) {
+            pertenencia.querySelector('[data-pertenencia-etiqueta]').textContent = pertenencia.dataset[`etiqueta${tipo}`];
+            pertenencia.querySelector('[data-pertenencia-ayuda]').textContent = pertenencia.dataset[`ayuda${tipo}`];
+            const buscador = pertenencia.querySelector('[data-buscador-universidad]');
+            const tipos = tipo === 'Facultad' ? 'Universidad' : 'Universidad,Facultad';
+            if (buscador.dataset.tipos !== tipos) {
+                buscador.dataset.tipos = tipos;
+                buscador.dispatchEvent(new Event('buscador:tipos'));
+            }
+        }
         mostrar('[data-solo-afiliada]', participacion === 'Afiliada');
 
         // Al editar, cambiar la participación es corregir un error de captura: se pide confirmarlo

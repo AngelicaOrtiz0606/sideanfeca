@@ -107,9 +107,11 @@ class ConsultaDirectorioService
                     ->select('ip.inpa_tipo as tipo'),
                 'pa',
             )
-            // Su nombre actual (y el de su universidad, si es facultad o campus)
+            // Su nombre actual (y a qué pertenece: su universidad y, si es campus de una facultad, también esta)
             ->joinLateral($this->nombreEn('i.ined_id_institucion_educativa', $hoy), 'n')
             ->leftJoinLateral($this->nombreEn('i.ined_id_institucion_padre', $hoy), 'np')
+            ->leftJoin('institucion_educativa as ipa', 'ipa.ined_id_institucion_educativa', '=', 'i.ined_id_institucion_padre')
+            ->leftJoinLateral($this->nombreEn('ipa.ined_id_institucion_padre', $hoy), 'na')
             ->leftJoin('zona_regional as z', 'z.zore_id_zona_regional', '=', 'i.ined_id_zona_regional')
             ->leftJoin('domicilio as d', 'd.domi_id_domicilio', '=', 'i.ined_id_domicilio')
             ->leftJoin('colonia as col', 'col.colo_id_colonia', '=', 'd.domi_id_colonia')
@@ -125,7 +127,7 @@ class ConsultaDirectorioService
             ->orderByRaw('i.ined_num_afiliacion is null, i.ined_num_afiliacion')
             ->orderBy('n.nombre')
             ->get([
-                'i.ined_num_afiliacion as numero', 'n.nombre as institucion', 'np.nombre as universidad', 'pa.tipo as participacion',
+                'i.ined_num_afiliacion as numero', 'n.nombre as institucion', DB::raw("concat_ws(' › ', na.nombre, np.nombre) as universidad"), 'pa.tipo as participacion',
                 'z.zore_numero as zona_numero', 'z.zore_nombre as zona_nombre', 'e.enfe_nombre as entidad',
                 'c.carg_nombre_m as cargo', 'c.carg_nombre_f as cargo_f', 'o.persona',
             ]);
@@ -220,13 +222,15 @@ class ConsultaDirectorioService
             ->leftJoinLateral($this->nombreEn('per.pers_id_institucion_educativa', now()->toDateString()), 'n')
             ->leftJoin('institucion_educativa as i', 'i.ined_id_institucion_educativa', '=', 'per.pers_id_institucion_educativa')
             ->leftJoinLateral($this->nombreEn('i.ined_id_institucion_padre', now()->toDateString()), 'np')
+            ->leftJoin('institucion_educativa as ipa', 'ipa.ined_id_institucion_educativa', '=', 'i.ined_id_institucion_padre')
+            ->leftJoinLateral($this->nombreEn('ipa.ined_id_institucion_padre', now()->toDateString()), 'na')
             ->leftJoin('organizacion as org', 'org.orga_id_organizacion', '=', 'per.pers_id_organizacion')
             ->whereIn('per.pers_id_persona', array_unique($ids))
             ->where('per.pers_oculta_admin', false)
             ->select([
                 'per.pers_id_persona as id', 'per.pers_genero as genero',
                 DB::raw("concat_ws(' ', per.pers_nombre, per.pers_primer_apellido, per.pers_segundo_apellido) as nombre"),
-                'n.nombre as institucion', 'np.nombre as universidad', 'org.orga_nombre as organizacion',
+                'n.nombre as institucion', DB::raw("concat_ws(' › ', na.nombre, np.nombre) as universidad"), 'org.orga_nombre as organizacion',
                 'grado' => DB::table('persona_nivel_academico as pna')
                     ->join('nivel_academico as na', 'na.niac_id_nivel_academico', '=', 'pna.pena_id_nivel_academico')
                     ->whereColumn('pna.pena_id_persona', 'per.pers_id_persona')

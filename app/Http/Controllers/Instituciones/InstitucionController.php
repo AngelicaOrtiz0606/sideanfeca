@@ -4,16 +4,19 @@ namespace App\Http\Controllers\Instituciones;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Catalogos\EliminarRequest;
+use App\Http\Requests\Instituciones\CorreccionRazonSocialRequest;
 use App\Http\Requests\Instituciones\EstadoInstitucionRequest;
 use App\Http\Requests\Instituciones\InstitucionRequest;
 use App\Http\Requests\Instituciones\ParticipacionRequest;
 use App\Http\Requests\Instituciones\RazonSocialRequest;
+use App\Services\Instituciones\ExportacionInstituciones;
 use App\Services\Instituciones\InstitucionService;
 use App\Support\Paginacion;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Instituciones (privilegio gestionar_instituciones, revisado en la ruta).
@@ -28,13 +31,7 @@ class InstitucionController extends Controller
 
     public function index(Request $request): View
     {
-        $filtros = [
-            'texto' => trim((string) $request->query('texto')) ?: null,
-            'participacion' => in_array($request->query('participacion'), InstitucionService::PARTICIPACIONES, true) ? $request->query('participacion') : null,
-            'zona' => ctype_digit((string) $request->query('zona')) ? (int) $request->query('zona') : null,
-            'estado' => in_array($request->query('estado'), ['activas', 'desactivadas'], true) ? $request->query('estado') : null,
-            'anio' => ctype_digit((string) $request->query('anio')) ? (int) $request->query('anio') : null,
-        ];
+        $filtros = $this->filtros($request);
 
         return view('instituciones.index', [
             'instituciones' => $this->instituciones->listado($filtros),
@@ -43,7 +40,54 @@ class InstitucionController extends Controller
             'zonas' => $this->zonas(),
             'anios' => $this->instituciones->anios(),
             'motivos' => EliminarRequest::MOTIVOS,
+            'camposCsv' => ExportacionInstituciones::CAMPOS,
+            'camposPredeterminados' => ExportacionInstituciones::PREDETERMINADOS,
         ]);
+    }
+
+    /**
+     * Las instituciones de la lista, con sus filtros (todas, no solo la
+     * página), en CSV con los campos elegidos (UTF-8 con BOM para Excel).
+     */
+    public function csv(Request $request, ExportacionInstituciones $exportacion): StreamedResponse
+    {
+        $campos = array_values(array_intersect(array_keys(ExportacionInstituciones::CAMPOS), (array) $request->query('campos', [])));
+        $campos = $campos === [] ? ExportacionInstituciones::PREDETERMINADOS : $campos;
+        $filtros = $this->filtros($request);
+
+        return response()->streamDownload(function () use ($exportacion, $campos, $filtros): void {
+            $salida = fopen('php://output', 'w');
+            fwrite($salida, "\u{FEFF}");
+            fputcsv($salida, $exportacion->encabezados($campos), escape: '');
+            foreach ($exportacion->renglones($filtros, $campos) as $renglon) {
+                fputcsv($salida, array_map($this->seguroParaHojaDeCalculo(...), $renglon), escape: '');
+            }
+            fclose($salida);
+        }, 'instituciones-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * Filtros válidos de la lista (lo demás se ignora).
+     *
+     * @return array{texto: ?string, participacion: ?string, zona: ?int, estado: ?string, anio: ?int}
+     */
+    private function filtros(Request $request): array
+    {
+        return [
+            'texto' => trim((string) $request->query('texto')) ?: null,
+            'participacion' => in_array($request->query('participacion'), InstitucionService::PARTICIPACIONES, true) ? $request->query('participacion') : null,
+            'zona' => ctype_digit((string) $request->query('zona')) ? (int) $request->query('zona') : null,
+            'estado' => in_array($request->query('estado'), ['activas', 'desactivadas'], true) ? $request->query('estado') : null,
+            'anio' => ctype_digit((string) $request->query('anio')) ? (int) $request->query('anio') : null,
+        ];
+    }
+
+    /** Un texto que empieza con = + - @ se toma como fórmula en Excel: se le antepone un apóstrofo. */
+    private function seguroParaHojaDeCalculo(?string $valor): string
+    {
+        $valor = (string) $valor;
+
+        return preg_match('/^[=+\-@\t\r]/', $valor) ? "'".$valor : $valor;
     }
 
     public function create(): View
@@ -75,16 +119,19 @@ class InstitucionController extends Controller
     }
 
     /**
-     * Consulta (solo lectura): pestañas General, Participación, Razón social
-     * y (si es universidad) Sedes.
+     * Consulta (solo lectura, salvo corregir el historial de razones
+     * sociales): pestañas General, Personas, Participación, Razón social y
+     * Sedes (en una universidad) o Campus (en una facultad).
      */
     public function show(Request $request, int $institucion): View
     {
         $encontrada = $this->instituciones->buscar($institucion);
         abort_if($encontrada === null, 404);
 
-        $esUniversidad = $encontrada->tipo === 'Universidad';
-        $pestanas = ['general' => 'General', 'personas' => 'Personas', 'participacion' => 'Participación', 'razon-social' => 'Razón social'] + ($esUniversidad ? ['sedes' => 'Sedes'] : []);
+        // Una universidad tiene facultades y campus; una facultad, campus
+        $conSedes = in_array($encontrada->tipo, ['Universidad', 'Facultad'], true);
+        $pestanas = ['general' => 'General', 'personas' => 'Personas', 'participacion' => 'Participación', 'razon-social' => 'Razón social']
+            + ($conSedes ? ['sedes' => $encontrada->tipo === 'Facultad' ? 'Campus' : 'Sedes'] : []);
         $pestana = array_key_exists((string) $request->query('pestana'), $pestanas) ? (string) $request->query('pestana') : 'general';
 
         return view('instituciones.consulta', [
@@ -93,7 +140,7 @@ class InstitucionController extends Controller
             'pestana' => $pestana,
             'participaciones' => $this->instituciones->historialParticipacion($institucion),
             'nombres' => $this->instituciones->historialNombres($institucion),
-            'sedes' => Paginacion::de($esUniversidad ? $this->instituciones->sedes($institucion) : collect(), 'pagina_sedes'),
+            'sedes' => Paginacion::de($conSedes ? $this->instituciones->sedes($institucion) : collect(), 'pagina_sedes'),
             'personas' => Paginacion::de($this->instituciones->personas($institucion), 'pagina_personas'),
             'sectores' => InstitucionService::SECTORES,
         ]);
@@ -110,6 +157,18 @@ class InstitucionController extends Controller
 
         return redirect()->route('instituciones.edit', $institucion)
             ->with('estado', 'Se registró el cambio de razón social desde el '.date('d/m/Y', strtotime($desde)).'.');
+    }
+
+    /**
+     * Corrige una razón social del historial (un error de captura): cómo está
+     * escrita y sus fechas; las vecinas se mueven para no dejar huecos.
+     */
+    public function corregirRazonSocial(CorreccionRazonSocialRequest $request, int $institucion, int $periodo): RedirectResponse
+    {
+        $this->instituciones->corregirRazonSocial($request->user(), $institucion, $periodo, $request->nombre(), (string) $request->validated('desde'), $request->hasta());
+
+        return redirect()->route('instituciones.show', ['institucion' => $institucion, 'pestana' => 'razon-social'])
+            ->with('estado', 'Se corrigió la razón social del historial. Queda en la bitácora como error de captura.');
     }
 
     public function cambiarParticipacion(ParticipacionRequest $request, int $institucion): RedirectResponse
@@ -170,7 +229,7 @@ class InstitucionController extends Controller
             'tipos' => InstitucionService::TIPOS,
             'participaciones' => InstitucionService::PARTICIPACIONES,
             'sectores' => InstitucionService::SECTORES,
-            'universidades' => $this->instituciones->universidades()->reject(fn ($u) => $u->id === $institucion?->id)->values(),
+            'universidades' => $this->instituciones->padresPosibles($institucion?->universidad_id)->reject(fn ($u) => $u->id === $institucion?->id)->values(),
             'numerosUsados' => $this->instituciones->numerosUsados(),
             'zonas' => $this->zonas(),
             'motivoTipo' => $institucion ? $this->instituciones->motivoParaNoCambiarTipo($institucion) : null,

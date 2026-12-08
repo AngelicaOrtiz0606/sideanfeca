@@ -2,6 +2,7 @@
 
 namespace App\Services\Instituciones;
 
+use App\Support\TextoCatalogo;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -15,14 +16,17 @@ use Illuminate\Support\Facades\DB;
 class DomicilioService
 {
     /**
-     * Crea o actualiza el domicilio y devuelve su identificador.
+     * Crea o actualiza el domicilio y devuelve su identificador. La colonia es
+     * su número o, si se escribió a mano, lo necesario para guardarla.
      *
-     * @param  array{colonia: int, calle: string, num_ext: string, num_int: ?string}  $datos
+     * @param  array{colonia: int|array{codigo_postal: string, municipio: int, nombre: string}, calle: string, num_ext: string, num_int: ?string}  $datos
      */
     public function guardar(?int $id, array $datos): int
     {
+        $colonia = $datos['colonia'];
+
         $valores = [
-            'domi_id_colonia' => $datos['colonia'],
+            'domi_id_colonia' => is_array($colonia) ? $this->coloniaEscrita($colonia['codigo_postal'], $colonia['municipio'], $colonia['nombre']) : $colonia,
             'domi_calle' => $datos['calle'],
             'domi_num_ext' => $datos['num_ext'],
             'domi_num_int' => $datos['num_int'],
@@ -35,6 +39,35 @@ class DomicilioService
         }
 
         return (int) DB::table('domicilio')->insertGetId($valores, 'domi_id_domicilio');
+    }
+
+    /**
+     * Una colonia que no aparece en el catálogo de Correos, escrita a mano: se
+     * guarda solo para ese código postal y municipio, con una clave que empieza
+     * con «M» (M001, M002…), así nunca choca con las de Correos y la
+     * importación del catálogo no la toca. Si ya se había escrito antes (sin
+     * importar mayúsculas ni acentos), se usa la misma.
+     */
+    public function coloniaEscrita(string $codigoPostal, int $municipio, string $nombre): int
+    {
+        DB::select('select pg_advisory_xact_lock(hashtext(?))', ['colonia-escrita-'.$codigoPostal]);
+
+        $existentes = DB::table('colonia')->where('colo_codigo_postal', $codigoPostal)->where('colo_id_alcaldia_municipio', $municipio)
+            ->get(['colo_id_colonia as id', 'colo_nombre as nombre']);
+        $misma = $existentes->first(fn (object $c) => TextoCatalogo::clave($c->nombre) === TextoCatalogo::clave($nombre));
+        if ($misma !== null) {
+            return (int) $misma->id;
+        }
+
+        $mayor = (int) DB::table('colonia')->where('colo_codigo_postal', $codigoPostal)->where('colo_id_asenta_cpcons', 'like', 'M%')
+            ->max(DB::raw('cast(substr(colo_id_asenta_cpcons, 2) as integer)'));
+
+        return (int) DB::table('colonia')->insertGetId([
+            'colo_id_alcaldia_municipio' => $municipio,
+            'colo_codigo_postal' => $codigoPostal,
+            'colo_id_asenta_cpcons' => 'M'.str_pad((string) ($mayor + 1), 3, '0', STR_PAD_LEFT),
+            'colo_nombre' => $nombre,
+        ], 'colo_id_colonia');
     }
 
     public function borrar(int $id): void

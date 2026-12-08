@@ -26,7 +26,7 @@ class ZonaRegional extends Model
     public function entidades(): HasMany
     {
         return $this->hasMany(EntidadFederativa::class, 'enfe_id_zona_regional', 'zore_id_zona_regional')
-            ->orderBy('enfe_nombre');
+            ->orderByRaw('coalesce(enfe_nombre_en_zona, enfe_nombre)');
     }
 
     /**

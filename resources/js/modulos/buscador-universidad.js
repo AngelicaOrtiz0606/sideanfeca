@@ -5,6 +5,9 @@
  * Enter; Esc cierra la lista. El identificador elegido va en un campo oculto.
  * Si lo escrito no corresponde a una universidad de la lista, el campo queda
  * inválido y el botón de guardar no se activa.
+ * Con data-tipos en el buscador (por ejemplo "Universidad,Facultad") solo se
+ * ofrecen las opciones de esos tipos; al cambiarlo se avisa con el evento
+ * "buscador:tipos" y, si la elegida ya no aplica, se quita.
  */
 const normalizar = (texto) => texto.normalize('NFD').replace(/[̀́̂̈]/g, '').normalize('NFC').toLowerCase().trim();
 
@@ -18,6 +21,7 @@ document.querySelectorAll('[data-buscador-universidad]').forEach((buscador) => {
     let activa = -1;
 
     const visibles = () => opciones.filter((o) => !o.hidden);
+    const permitida = (opcion) => !buscador.dataset.tipos || buscador.dataset.tipos.split(',').includes(opcion.dataset.tipo);
 
     const validar = () => {
         texto.setCustomValidity(texto.required && !texto.disabled && valor.value === '' ? (buscador.dataset.mensaje || 'Elige una de la lista.') : '');
@@ -35,7 +39,7 @@ document.querySelectorAll('[data-buscador-universidad]').forEach((buscador) => {
     const filtrar = () => {
         const buscado = normalizar(texto.value);
         opciones.forEach((opcion) => {
-            opcion.hidden = buscado !== '' && !normalizar(`${opcion.dataset.nombre} ${opcion.dataset.detalle}`).includes(buscado);
+            opcion.hidden = !permitida(opcion) || (buscado !== '' && !normalizar(`${opcion.dataset.nombre} ${opcion.dataset.detalle}`).includes(buscado));
             opcion.setAttribute('aria-selected', 'false');
         });
         vacio.hidden = visibles().length > 0;
@@ -108,9 +112,19 @@ document.querySelectorAll('[data-buscador-universidad]').forEach((buscador) => {
         validar();
     };
     buscador.closest('dialog')?.addEventListener('dialogo:preparado', sincronizar);
+
+    // Cambiaron los tipos que se ofrecen: si la elegida ya no aplica, se quita
+    buscador.addEventListener('buscador:tipos', () => {
+        const elegida = opciones.find((o) => o.dataset.id === valor.value);
+        if (elegida && !permitida(elegida)) {
+            valor.value = '';
+        }
+        sincronizar();
+        filtrar();
+    });
     buscador.closest('form')?.addEventListener('reset', () => setTimeout(sincronizar));
 
-        // Al mostrarse u ocultarse (tipo de institución), se revisa otra vez
+    // Al mostrarse u ocultarse (tipo de institución), se revisa otra vez
     new MutationObserver(validar).observe(texto, { attributes: true, attributeFilter: ['disabled'] });
     validar();
 });

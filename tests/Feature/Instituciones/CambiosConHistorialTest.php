@@ -50,9 +50,11 @@ class CambiosConHistorialTest extends TestCase
             ->assertSeeInOrder(['General', 'Participación', 'Razón social', 'Sedes'])
             ->assertSee('Facultad de Contaduría y Administración'); // en la pestaña Sedes
 
-        // Una facultad no tiene pestaña de sedes, pero sí su universidad y su domicilio
+        // Una facultad tiene pestaña de campus (aún sin campus), su universidad y su domicilio
         $this->actingAs($this->admin)->get("/instituciones/{$fca}?pestana=participacion")->assertOk()
-            ->assertDontSee('id="pestana-sedes"', false)
+            ->assertSeeInOrder(['General', 'Participación', 'Razón social', 'Campus'])
+            ->assertSee('No tiene campus registrados.')
+            ->assertSee('Universidad Nacional Autónoma de México')
             ->assertSee('Av. Universidad 3000')
             ->assertSee('1 de marzo de 1996 – hoy');
     }
@@ -117,6 +119,77 @@ class CambiosConHistorialTest extends TestCase
             ->get(['instn_fecha_inicio', 'instn_fecha_fin'])->map(fn ($n) => [$n->instn_fecha_inicio, $n->instn_fecha_fin])->all();
 
         $this->assertSame([['1959-01-01', '1999-12-31'], ['2000-01-01', '2010-06-14'], ['2010-06-15', null]], $fechas);
+    }
+
+    public function test_una_razon_social_del_historial_se_corrige_y_sus_vecinas_se_mueven_sin_huecos(): void
+    {
+        $unam = $this->registrarMatriz();
+        $this->cambiarNombre($unam, 'Nombre Dos', '2000-01-01');
+        $this->cambiarNombre($unam, 'Nombre Tres', '2010-06-15');
+        [$primera, $segunda, $vigente] = DB::table('institucion_nombre')->where('instn_id_institucion', $unam)->orderBy('instn_fecha_inicio')->pluck('instn_id_institucion_nombre')->all();
+        $corregir = fn (int $periodo, array $datos) => $this->actingAs($this->admin)->from("/instituciones/{$unam}?pestana=razon-social")
+            ->patch("/instituciones/{$unam}/razones-sociales/{$periodo}", $datos + ['_id' => $periodo]);
+
+        $this->actingAs($this->admin)->get("/instituciones/{$unam}?pestana=razon-social")->assertOk()
+            ->assertSee('data-abrir-dialogo="dialogo-razon-social"', false)
+            ->assertSee('data-accion="'.url("/instituciones/{$unam}/razones-sociales/{$segunda}").'"', false);
+
+        // La de en medio: escrita mal y con fechas equivocadas. La anterior y la siguiente se mueven
+        $corregir($segunda, ['nombre' => ' Nombre  2 ', 'desde' => '1999-07-01', 'hasta' => '2010-12-31'])
+            ->assertRedirect("/instituciones/{$unam}?pestana=razon-social")
+            ->assertSessionHas('estado', 'Se corrigió la razón social del historial. Queda en la bitácora como error de captura.');
+        $this->assertSame([
+            ['Universidad Nacional Autónoma de México', '1959-01-01', '1999-06-30'],
+            ['Nombre 2', '1999-07-01', '2010-12-31'],
+            ['Nombre Tres', '2011-01-01', null],
+        ], $this->nombres($unam));
+        $bitacora = $this->ultimaBitacora();
+        $this->assertSame('Error de captura', $bitacora->bita_motivo);
+        $this->assertSame([
+            ['Razón social corregida', 'Nombre Dos', 'Nombre 2'],
+            ['Periodo de la razón social', 'Nombre Dos: 01/01/2000 – 14/06/2010', 'Nombre 2: 01/07/1999 – 31/12/2010'],
+            ['Periodo de la razón social anterior', 'Universidad Nacional Autónoma de México: 01/01/1959 – 31/12/1999', 'Universidad Nacional Autónoma de México: 01/01/1959 – 30/06/1999'],
+            ['Periodo de la razón social siguiente', 'Nombre Tres: 15/06/2010 – hoy', 'Nombre Tres: 01/01/2011 – hoy'],
+        ], $this->detalles((int) $bitacora->bita_id_bitacora));
+
+        // Moverla hacia atrás también alarga la anterior y la siguiente, sin dejar huecos
+        $corregir($segunda, ['nombre' => 'Nombre 2', 'desde' => '2000-01-01', 'hasta' => '2010-06-14'])->assertSessionHasNoErrors();
+        $this->assertSame([['1959-01-01', '1999-12-31'], ['2000-01-01', '2010-06-14'], ['2010-06-15', null]], array_map(fn ($n) => [$n[1], $n[2]], $this->nombres($unam)));
+
+        // Ninguna se queda sin días
+        $corregir($segunda, ['nombre' => 'Nombre 2', 'desde' => '1959-01-01', 'hasta' => '2010-06-14'])
+            ->assertSessionHasErrorsIn('razon', ['desde' => 'Debe ser después del 01/01/1959, cuando empezó «Universidad Nacional Autónoma de México»; si no, esa razón social se quedaría sin días.']);
+        $corregir($segunda, ['nombre' => 'Nombre 2', 'desde' => '2000-01-01', 'hasta' => now()->toDateString()])
+            ->assertSessionHasErrorsIn('razon', ['hasta' => 'Debe ser antes de hoy; si no, «Nombre Tres» se quedaría sin días.']);
+
+        // La vigente no tiene último día; la primera puede empezar antes
+        $corregir($vigente, ['nombre' => 'Nombre Tres', 'desde' => '2010-06-15', 'hasta' => '2020-01-01'])->assertSessionHasErrorsIn('razon', 'hasta');
+        $corregir($primera, ['nombre' => 'Universidad Nacional Autónoma de México', 'desde' => '1950-01-01', 'hasta' => '1999-12-31'])->assertSessionHasNoErrors();
+        $this->assertSame('1950-01-01', $this->nombres($unam)[0][1]);
+
+        // Sin cambios, o un texto peligroso: no se guarda
+        $corregir($primera, ['nombre' => 'Universidad Nacional Autónoma de México', 'desde' => '1950-01-01', 'hasta' => '1999-12-31'])->assertSessionHasErrorsIn('razon', ['nombre' => 'No cambió nada.']);
+        $corregir($primera, ['nombre' => '=cmd', 'desde' => '1950-01-01', 'hasta' => '1999-12-31'])->assertSessionHasErrorsIn('razon', 'nombre');
+
+        // Un periodo de otra institución no se toca
+        $udg = $this->registrarObservadora();
+        $this->actingAs($this->admin)->patch("/instituciones/{$udg}/razones-sociales/{$primera}", ['nombre' => 'X', 'desde' => '2000-01-01', 'hasta' => '2001-01-01'])->assertNotFound();
+
+        // Tras un error, la ventana se abre sola con lo escrito
+        $corregir($segunda, ['nombre' => 'Nombre 2', 'desde' => '1940-01-01', 'hasta' => '2010-06-14']);
+        $pagina = $this->actingAs($this->admin)->get("/instituciones/{$unam}?pestana=razon-social")->assertSee('value="1940-01-01"', false)
+            ->assertSeeText('Debe ser después del 01/01/1950, cuando empezó «Universidad Nacional Autónoma de México»', false)->getContent();
+        $this->assertMatchesRegularExpression('/<dialog id="dialogo-razon-social"[^>]*data-abrir-al-cargar/', $pagina);
+    }
+
+    public function test_dos_universidades_no_quedan_con_el_mismo_nombre_al_corregir(): void
+    {
+        $this->registrarObservadora();
+        $unam = $this->registrarMatriz();
+        $vigente = (int) DB::table('institucion_nombre')->where('instn_id_institucion', $unam)->value('instn_id_institucion_nombre');
+
+        $this->actingAs($this->admin)->patch("/instituciones/{$unam}/razones-sociales/{$vigente}", ['nombre' => 'universidad de guadalajara', 'desde' => '1959-01-01'])
+            ->assertSessionHasErrorsIn('razon', ['nombre' => 'Ya existe la universidad «Universidad de Guadalajara».']);
     }
 
     public function test_la_fecha_del_cambio_de_razon_social_no_puede_ser_anterior_a_la_vigente_ni_futura(): void
@@ -279,7 +352,9 @@ class CambiosConHistorialTest extends TestCase
 
         $this->actingAs($this->admin)->get("/instituciones/{$udg}")->assertOk()
             ->assertSee('href="'.route('instituciones.edit', $udg).'"', false)
-            ->assertDontSee('<dialog', false)
+            // Lo único que se cambia en la consulta: corregir el historial de razones sociales
+            ->assertSee('<dialog id="dialogo-razon-social"', false)
+            ->assertDontSee('id="dialogo-estado"', false)
             ->assertDontSee('Pasar a afiliada');
 
         $this->actingAs($this->admin)->get("/instituciones/{$udg}/edit")->assertOk()
@@ -328,9 +403,9 @@ class CambiosConHistorialTest extends TestCase
         $this->actingAs($this->admin)->put("/instituciones/{$udg}", $this->observadoraEditada(['participacion' => 'Observadora', 'correccion_participacion' => '1']))->assertSessionHasNoErrors();
         $this->assertNull(DB::table('institucion_educativa')->where('ined_id_institucion_educativa', $udg)->value('ined_num_afiliacion'));
 
-        // Solo una universidad puede ser matriz
-        $this->actingAs($this->admin)->put("/instituciones/{$udg}", $this->observadoraEditada(['participacion' => 'Matriz', 'tipo' => 'Facultad', 'correccion_participacion' => '1']))
-            ->assertSessionHasErrors('tipo');
+        // Un campus no puede ser matriz
+        $this->actingAs($this->admin)->put("/instituciones/{$udg}", $this->observadoraEditada(['participacion' => 'Matriz', 'tipo' => 'Campus', 'correccion_participacion' => '1']))
+            ->assertSessionHasErrors(['tipo' => 'Solo una universidad o una facultad puede ser matriz.']);
     }
 
     public function test_los_cambios_con_historial_regresan_a_editar(): void
@@ -343,21 +418,33 @@ class CambiosConHistorialTest extends TestCase
             ->assertRedirect("/instituciones/{$udg}/edit");
     }
 
-    public function test_una_universidad_con_sedes_o_matriz_no_cambia_de_tipo(): void
+    public function test_una_universidad_o_facultad_con_sedes_no_cambia_de_tipo(): void
     {
         $unam = $this->registrarMatriz();
-        $this->registrarAfiliada($unam);
+        $fca = $this->registrarAfiliada($unam);
         $udg = $this->registrarObservadora();
-        $this->registrar(['tipo' => 'Campus', 'universidad' => $udg, 'participacion' => 'Observadora', 'desde' => '2015-01-01', 'razon_social' => 'Campus Norte', 'sector' => 'Publica',
-            'colonia' => $this->colonia, 'calle' => 'Calle 1', 'num_ext' => '1', 'zona' => $this->zona(4)]);
+        $campus = fn (int $padre, string $nombre) => $this->registrar(['tipo' => 'Campus', 'universidad' => $padre, 'participacion' => 'Observadora', 'desde' => '2015-01-01',
+            'razon_social' => $nombre, 'sector' => 'Publica', 'colonia' => $this->colonia, 'calle' => 'Calle 1', 'num_ext' => '1', 'zona' => $this->zona(4)]);
+        $campus($unam, 'Campus Norte');
+        $campus($fca, 'Campus Sur');
 
-        $this->actingAs($this->admin)->put("/instituciones/{$udg}", $this->observadoraEditada(['tipo' => 'Campus', 'universidad' => $unam]))
-            ->assertSessionHasErrors(['tipo' => 'Tiene facultades o campus, así que sigue siendo universidad.']);
+        // La universidad tiene facultades y campus: sigue siendo universidad
         $this->actingAs($this->admin)->put("/instituciones/{$unam}", ['tipo' => 'Facultad', 'universidad' => $udg, 'razon_social' => 'Universidad Nacional Autónoma de México', 'sector' => 'Publica'])
-            ->assertSessionHasErrors('tipo');
+            ->assertSessionHasErrors(['tipo' => 'Tiene facultades o campus, así que sigue siendo universidad.']);
 
-        $this->assertSame('Universidad', DB::table('institucion_educativa as i')->join('tipo_institucion_educativa as t', 't.tiie_id_tipo_institucion', '=', 'i.ined_id_tipo_institucion')
-            ->where('i.ined_id_institucion_educativa', $udg)->value('t.tiie_nombre'));
+        // La facultad tiene un campus: sigue siendo facultad
+        $this->actingAs($this->admin)->put("/instituciones/{$fca}", ['tipo' => 'Campus', 'universidad' => $unam, 'razon_social' => 'Facultad de Contaduría y Administración', 'sector' => 'Publica',
+            'colonia' => $this->colonia, 'calle' => 'Av. Universidad', 'num_ext' => '3000', 'zona' => $this->zona(7)])
+            ->assertSessionHasErrors(['tipo' => 'Tiene campus, así que sigue siendo facultad.']);
+
+        $tipoDe = fn (int $id) => DB::table('institucion_educativa as i')->join('tipo_institucion_educativa as t', 't.tiie_id_tipo_institucion', '=', 'i.ined_id_tipo_institucion')
+            ->where('i.ined_id_institucion_educativa', $id)->value('t.tiie_nombre');
+        $this->assertSame(['Universidad', 'Facultad'], [$tipoDe($unam), $tipoDe($fca)]);
+
+        // La base también lo impide: un campus no tiene sedes
+        $this->expectExceptionMessage('Tiene facultades o campus registrados: no puede cambiar a ese tipo.');
+        DB::table('institucion_educativa')->where('ined_id_institucion_educativa', $fca)
+            ->update(['ined_id_tipo_institucion' => DB::table('tipo_institucion_educativa')->where('tiie_nombre', 'Campus')->value('tiie_id_tipo_institucion')]);
     }
 
     /**
@@ -404,6 +491,15 @@ class CambiosConHistorialTest extends TestCase
     private function cambiarNombre(int $id, string $nombre, string $desde): void
     {
         $this->actingAs($this->admin)->patch("/instituciones/{$id}/razon-social", ['razon_social' => $nombre, 'desde' => $desde])->assertSessionHasNoErrors();
+    }
+
+    /**
+     * @return array<int, array{0: string, 1: string, 2: ?string}>
+     */
+    private function nombres(int $id): array
+    {
+        return DB::table('institucion_nombre')->where('instn_id_institucion', $id)->orderBy('instn_fecha_inicio')
+            ->get()->map(fn ($n) => [$n->instn_nombre, $n->instn_fecha_inicio, $n->instn_fecha_fin])->all();
     }
 
     /**

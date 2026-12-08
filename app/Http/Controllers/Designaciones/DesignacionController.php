@@ -10,6 +10,7 @@ use App\Services\Puestos\PuestoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /**
@@ -19,6 +20,8 @@ use Illuminate\View\View;
  *   que Nueva persona.
  * - Terminar designación: la persona deja el puesto en una fecha
  *   (desactivar_designacion).
+ * - Corregir fechas: un error de captura en el inicio o el fin; quien
+ *   estuvo justo antes o después en el puesto se recorta si se encima.
  * - Borrar designación: solo si se capturó por error, con motivo
  *   (eliminar_designacion_erronea).
  */
@@ -74,6 +77,41 @@ class DesignacionController extends Controller
 
         return redirect()->route('personas.show', ['persona' => $persona, 'pestana' => 'designaciones'])
             ->with($error === null ? 'estado' : 'aviso', $error ?? 'Se registró que deja el puesto. El puesto queda libre desde esa fecha.');
+    }
+
+    /**
+     * Corrige las fechas de una designación (un error de captura). Si ya
+     * terminó, su último día se corrige pero no se quita (si fue un error,
+     * se borra la designación). Los errores vuelven a abrir la ventana.
+     */
+    public function corregirFechas(Request $request, int $persona, int $designacion): RedirectResponse
+    {
+        $encontrada = $this->designacionDe($persona, $designacion);
+        $datos = $request->validateWithBag('fechas', [
+            'desde' => ['required', 'date', 'after_or_equal:1950-01-01', 'before_or_equal:today'],
+            'hasta' => [$encontrada->hasta === null ? 'prohibited' : 'required', 'date', 'after_or_equal:desde'],
+        ], [
+            'desde.required' => 'Escribe desde cuándo ocupa el puesto.',
+            'desde.date' => 'Escribe una fecha válida.',
+            'desde.after_or_equal' => 'La fecha de inicio no puede ser anterior a 1950.',
+            'desde.before_or_equal' => 'La fecha de inicio no puede ser posterior a hoy.',
+            'hasta.required' => 'Escribe su último día en el puesto. Si la designación fue un error, bórrala.',
+            'hasta.prohibited' => 'Sigue en el puesto: para registrar que lo deja, usa «Terminar designación».',
+            'hasta.date' => 'Escribe una fecha válida.',
+            'hasta.after_or_equal' => 'El último día no puede ser anterior al inicio.',
+        ]);
+        $hasta = $datos['hasta'] ?? null;
+
+        if ($datos['desde'] === $encontrada->desde && $hasta === $encontrada->hasta) {
+            return redirect()->route('personas.show', ['persona' => $persona, 'pestana' => 'designaciones'])->with('aviso', 'Las fechas no cambiaron.');
+        }
+
+        if (($error = $this->designaciones->corregirFechas($request->user(), $designacion, $datos['desde'], $hasta, ajustarVecinos: true)) !== null) {
+            throw ValidationException::withMessages(['desde' => $error])->errorBag('fechas');
+        }
+
+        return redirect()->route('personas.show', ['persona' => $persona, 'pestana' => 'designaciones'])
+            ->with('estado', 'Se corrigieron las fechas de la designación. Queda en la bitácora como error de captura.');
     }
 
     /**

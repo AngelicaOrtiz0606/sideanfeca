@@ -204,6 +204,9 @@ class PuestoService
             ->join('tipo_institucion_educativa as t', 't.tiie_id_tipo_institucion', '=', 'i.ined_id_tipo_institucion')
             ->join('institucion_nombre as n', fn ($j) => $j->on('n.instn_id_institucion', '=', 'i.ined_id_institucion_educativa')->whereNull('n.instn_fecha_fin'))
             ->leftJoin('institucion_nombre as np', fn ($j) => $j->on('np.instn_id_institucion', '=', 'i.ined_id_institucion_padre')->whereNull('np.instn_fecha_fin'))
+            // Si es campus de una facultad, también la universidad de esa facultad
+            ->leftJoin('institucion_educativa as ip', 'ip.ined_id_institucion_educativa', '=', 'i.ined_id_institucion_padre')
+            ->leftJoin('institucion_nombre as na', fn ($j) => $j->on('na.instn_id_institucion', '=', 'ip.ined_id_institucion_padre')->whereNull('na.instn_fecha_fin'))
             ->leftJoin('zona_regional as z', 'z.zore_id_zona_regional', '=', 'i.ined_id_zona_regional')
             ->leftJoin('domicilio as d', 'd.domi_id_domicilio', '=', 'i.ined_id_domicilio')
             ->leftJoin('colonia as c', 'c.colo_id_colonia', '=', 'd.domi_id_colonia')
@@ -213,7 +216,8 @@ class PuestoService
             ->where(fn (Builder $q) => $q->where('i.ined_activo', true)->when($incluir, fn (Builder $w, int $id) => $w->orWhere('i.ined_id_institucion_educativa', $id)))
             ->orderBy('n.instn_nombre')
             ->get([
-                'i.ined_id_institucion_educativa as id', 'n.instn_nombre as nombre', 't.tiie_nombre as tipo', 'np.instn_nombre as universidad',
+                'i.ined_id_institucion_educativa as id', 'n.instn_nombre as nombre', 't.tiie_nombre as tipo',
+                DB::raw("concat_ws(' › ', na.instn_nombre, np.instn_nombre) as universidad"),
                 'z.zore_numero as zona_numero', 'z.zore_nombre as zona_nombre', 'e.enfe_nombre as entidad', 'i.ined_participacion as participacion',
             ]);
     }

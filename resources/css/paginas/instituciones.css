@@ -339,3 +339,20 @@
     color: var(--color-texto-suave);
     font-size: 0.875rem;
 }
+
+/* Descargar en CSV: elegir los datos por grupo */
+.descarga-campos__acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+[data-descarga-campos] .selector-entidades {
+    min-width: 0;
+    border: 0;
+    padding: 0;
+}
+
+[data-descarga-campos] .opcion-entidad {
+    min-height: 2.5rem;
+}

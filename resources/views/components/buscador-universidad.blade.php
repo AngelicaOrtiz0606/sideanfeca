@@ -6,6 +6,8 @@
 
     También sirve para elegir cualquier institución (por ejemplo, la de un
     puesto institucional): nombre, id, plural y vacio cambian el campo y los textos.
+    Cada opción lleva su tipo (data-tipo): si el buscador tiene data-tipos
+    (por ejemplo "Universidad,Facultad"), solo se ofrecen las de esos tipos.
 
     Props: universidades (id, nombre, zona_numero, zona_nombre, entidad, participacion; opcional tipo y universidad),
            elegida (id), desactivado, nombre (campo que se envía), id, plural, vacio.
@@ -39,7 +41,8 @@
     <ul id="lista-{{ $id }}" class="buscador__lista" role="listbox" aria-label="{{ $plural }}" hidden>
         @forelse ($universidades as $universidad)
             <li class="buscador__opcion" role="option" id="{{ $id }}-{{ $universidad->id }}" aria-selected="false"
-                data-id="{{ $universidad->id }}" data-nombre="{{ $universidad->nombre }}" data-detalle="{{ $detalle($universidad) }}">
+                data-id="{{ $universidad->id }}" data-nombre="{{ $universidad->nombre }}" data-detalle="{{ $detalle($universidad) }}"
+                data-tipo="{{ $universidad->tipo ?? '' }}">
                 <span class="buscador__nombre">{{ $universidad->nombre }}</span>
                 <span class="buscador__detalle">{{ $detalle($universidad) }}</span>
             </li>

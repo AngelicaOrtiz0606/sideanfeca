@@ -24,6 +24,10 @@
         </div>
 
         <div class="pagina__acciones">
+            <button type="button" class="boton boton--secundario" data-abrir-dialogo="dialogo-csv" @disabled($instituciones->isEmpty())>
+                <x-icono nombre="descargar" />
+                Descargar CSV
+            </button>
             <a href="{{ route('instituciones.create') }}" class="boton boton--primario">
                 <x-icono nombre="mas" />
                 Nueva institución
@@ -127,7 +131,7 @@
                             <th scope="row" data-etiqueta="Institución">
                                 <a href="{{ route('instituciones.show', $institucion->id) }}" class="tabla__principal tabla__enlace">{{ $institucion->nombre }}</a>
                                 @if ($institucion->universidad)
-                                    <span class="tabla__detalle">{{ $institucion->tipo }} · {{ $institucion->universidad }}</span>
+                                    <span class="tabla__detalle">{{ $institucion->tipo }} · {{ $institucion->ruta }}</span>
                                 @endif
                             </th>
                             <td data-etiqueta="Titular">
@@ -211,6 +215,7 @@
         @endif
     </section>
 
+    @include('instituciones._dialogo-csv')
     @include('instituciones._dialogo-estado', ['instituciones' => $instituciones->getCollection()])
     @php
         $borrarConError = $errors->has('motivo') ? $instituciones->getCollection()->firstWhere('id', (int) old('_id')) : null;
