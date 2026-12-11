@@ -18,6 +18,7 @@
  *   domicilio.js                código postal → entidad, municipio, colonias y zona
  *   institucion-formulario.js   formulario de institución: muestra solo lo que aplica
  *   filtros-servidor.js         filtros de listas largas (se aplican al cambiar)
+ *   filtros-ventana.js          ventana «Filtros»: universidad y facultad en cascada
  *   buscador-universidad.js     buscar la universidad escribiendo (con zona y entidad)
  *   numero-sugerido.js          número de afiliación sugerido (año, zona y consecutivo)
  *   puesto-formulario.js        ventana de puesto: muestra lo que aplica según el nivel del cargo
@@ -47,6 +48,7 @@ import './modulos/nombres-unicos.js';
 import './modulos/domicilio.js';
 import './modulos/institucion-formulario.js';
 import './modulos/filtros-servidor.js';
+import './modulos/filtros-ventana.js';
 import './modulos/buscador-universidad.js';
 import './modulos/pestanas.js';
 import './modulos/numero-sugerido.js';

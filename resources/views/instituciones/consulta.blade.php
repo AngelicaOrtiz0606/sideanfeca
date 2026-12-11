@@ -66,10 +66,6 @@
                         <h2 id="ficha-identificacion" class="ficha__titulo">Identificación</h2>
                     </div>
                     <dl class="ficha__datos">
-                        <div>
-                            <dt>Tipo</dt>
-                            <dd>{{ $institucion->tipo }}</dd>
-                        </div>
                         {{-- A qué pertenece: su universidad y, si es campus de una facultad, también la facultad --}}
                         @if ($institucion->abuela)
                             <div>
@@ -93,6 +89,11 @@
                                 <dd><span class="numero-afiliacion">{{ $institucion->numero }}</span></dd>
                             </div>
                         @endif
+                        {{-- El tipo va al final; un campus dice dónde está ("Campus: Xalapa"), para distinguirlo --}}
+                        <div>
+                            <dt>Tipo</dt>
+                            <dd>{{ $institucion->tipo_visible }}</dd>
+                        </div>
                     </dl>
                 </section>
 
@@ -239,6 +240,7 @@
                                 <tr>
                                     <th scope="col">Número</th>
                                     <th scope="col">{{ $institucion->tipo === 'Facultad' ? 'Campus' : 'Facultad o campus' }}</th>
+                                    <th scope="col">Tipo</th>
                                     <th scope="col">Participación</th>
                                     <th scope="col">Estado</th>
                                 </tr>
@@ -255,8 +257,14 @@
                                         </td>
                                         <th scope="row" data-etiqueta="{{ $institucion->tipo === 'Facultad' ? 'Campus' : 'Facultad o campus' }}">
                                             <a href="{{ route('instituciones.show', $sede->id) }}" class="tabla__principal tabla__enlace">{{ $sede->nombre }}</a>
-                                            <span class="tabla__detalle">{{ $sede->tipo }}</span>
                                         </th>
+                                        {{-- Qué es; un campus, también dónde está (municipio o alcaldía) --}}
+                                        <td data-etiqueta="Tipo">
+                                            <span class="etiqueta-tipo">{{ $sede->tipo }}</span>
+                                            @if ($sede->tipo === 'Campus' && $sede->localidad)
+                                                <span class="tabla__detalle">{{ $sede->localidad }}</span>
+                                            @endif
+                                        </td>
                                         <td data-etiqueta="Participación">
                                             <span class="participacion participacion--{{ strtolower($sede->participacion) }}">{{ $sede->participacion }}</span>
                                         </td>
