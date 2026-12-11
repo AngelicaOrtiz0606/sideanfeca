@@ -37,6 +37,10 @@ class InstitucionController extends Controller
             'instituciones' => $this->instituciones->listado($filtros),
             'filtros' => $filtros,
             'participaciones' => InstitucionService::PARTICIPACIONES,
+            'tipos' => InstitucionService::TIPOS,
+            'universidades' => $this->instituciones->universidadesParaFiltro(),
+            // Todas: en la ventana "Más filtros" la lista se acota al elegir la universidad
+            'facultades' => $this->instituciones->facultadesParaFiltro(),
             'zonas' => $this->zonas(),
             'anios' => $this->instituciones->anios(),
             'motivos' => EliminarRequest::MOTIVOS,
@@ -67,14 +71,27 @@ class InstitucionController extends Controller
     }
 
     /**
-     * Filtros válidos de la lista (lo demás se ignora).
+     * Filtros válidos de la lista (lo demás se ignora). Universidad y
+     * facultad van en cascada: si la facultad elegida no es de la
+     * universidad elegida (por ejemplo, porque se cambió la universidad),
+     * la facultad se quita.
      *
-     * @return array{texto: ?string, participacion: ?string, zona: ?int, estado: ?string, anio: ?int}
+     * @return array{texto: ?string, tipo: ?string, universidad: ?int, facultad: ?int, participacion: ?string, zona: ?int, estado: ?string, anio: ?int}
      */
     private function filtros(Request $request): array
     {
+        $universidad = ctype_digit((string) $request->query('universidad')) ? (int) $request->query('universidad') : null;
+        $facultad = ctype_digit((string) $request->query('facultad')) ? (int) $request->query('facultad') : null;
+        if ($facultad !== null && $universidad !== null
+            && $this->instituciones->facultadesParaFiltro($universidad)->doesntContain(fn (object $f) => (int) $f->id === $facultad)) {
+            $facultad = null;
+        }
+
         return [
             'texto' => trim((string) $request->query('texto')) ?: null,
+            'tipo' => in_array($request->query('tipo'), InstitucionService::TIPOS, true) ? $request->query('tipo') : null,
+            'universidad' => $universidad,
+            'facultad' => $facultad,
             'participacion' => in_array($request->query('participacion'), InstitucionService::PARTICIPACIONES, true) ? $request->query('participacion') : null,
             'zona' => ctype_digit((string) $request->query('zona')) ? (int) $request->query('zona') : null,
             'estado' => in_array($request->query('estado'), ['activas', 'desactivadas'], true) ? $request->query('estado') : null,

@@ -1,7 +1,11 @@
 {{--
     Instituciones: lista con filtros (en el servidor, porque pueden ser cientos).
-    Los filtros se aplican solos al elegir o al dejar de escribir; "Borrar
-    filtros" aparece cuando hay alguno activo.
+    A la vista solo el buscador (se aplica al dejar de escribir) y el botón
+    "Filtros", que abre su ventana (tipo, universidad y facultad en cascada,
+    participación, año, estado y zona). Lo elegido se ve debajo como etiquetas
+    que se quitan con su ×; "Borrar filtros" quita todo.
+    La columna Tipo dice qué es cada una (Universidad, Facultad o Campus; el
+    campus, con su municipio o alcaldía); debajo del nombre, a qué pertenece.
     Cada fila: Consultar (ficha de solo lectura), Editar (el formulario del
     registro, ya lleno), Desactivar o Activar y Borrar. Desactivar y Activar
     piden la fecha (cierran o abren su periodo de participación). Borrar solo
@@ -14,6 +18,7 @@
 @php
     $hayFiltros = collect($filtros)->filter()->isNotEmpty();
     $etiquetasParticipacion = ['Matriz' => 'Matrices', 'Afiliada' => 'Afiliadas', 'Observadora' => 'Observadoras'];
+    $etiquetasTipo = ['Universidad' => 'Universidades', 'Facultad' => 'Facultades', 'Campus' => 'Campus'];
 @endphp
 
 @section('contenido')
@@ -38,66 +43,62 @@
     <x-aviso-estado />
 
     <section class="tarjeta tarjeta--tabla" aria-label="Lista de instituciones">
+        @php
+            // Los filtros se eligen en la ventana "Filtros"; aquí solo se ve el buscador y lo elegido, como etiquetas.
+            $elegidos = collect($filtros)->except('texto')->filter();
+            $universidadElegida = $universidades->firstWhere('id', $filtros['universidad']);
+            $facultadElegida = $facultades->firstWhere('id', $filtros['facultad']);
+            $zonaElegida = $zonas->firstWhere('id', $filtros['zona']);
+            $etiquetasActivas = array_filter([
+                'tipo' => $filtros['tipo'] ? ['Tipo', $etiquetasTipo[$filtros['tipo']]] : null,
+                'universidad' => $universidadElegida ? ['Universidad', $universidadElegida->nombre] : null,
+                'facultad' => $facultadElegida ? ['Facultad', $facultadElegida->nombre] : null,
+                'participacion' => $filtros['participacion'] ? ['Participación', $etiquetasParticipacion[$filtros['participacion']]] : null,
+                'anio' => $filtros['anio'] ? ['Participó en', (string) $filtros['anio']] : null,
+                'estado' => $filtros['estado'] ? ['Estado', ucfirst($filtros['estado'])] : null,
+                'zona' => $zonaElegida ? ['Zona', "{$zonaElegida->numero} · {$zonaElegida->nombre}"] : null,
+            ]);
+        @endphp
         <form method="GET" action="{{ route('instituciones.index') }}" class="filtros filtros--servidor" role="search" data-filtros-servidor>
             <label for="buscar-institucion" class="solo-lectores">Buscar por nombre o número</label>
             <input id="buscar-institucion" name="texto" type="search" class="campo__entrada filtros__buscar"
                    placeholder="Buscar por nombre o número" value="{{ $filtros['texto'] }}" maxlength="100"
                    data-filtro-escrito @if ($filtros['texto'] !== null) autofocus @endif>
 
-            @php
-                $activos = collect($filtros)->except('texto')->filter()->count();
-            @endphp
-            <button type="button" class="filtros__resumen" aria-expanded="{{ $activos > 0 ? 'true' : 'false' }}" aria-controls="filtros-opciones" data-filtros-boton>
+            {{-- Lo elegido en la ventana se conserva al buscar --}}
+            @foreach ($elegidos as $nombreFiltro => $valor)
+                <input type="hidden" name="{{ $nombreFiltro }}" value="{{ $valor }}">
+            @endforeach
+
+            <button type="button" @class(['filtros__mas', 'filtros__mas--en-uso' => $elegidos->isNotEmpty()]) data-abrir-dialogo="dialogo-filtros">
                 <x-icono nombre="ordenar" />
-                Filtros @if ($activos > 0)<span class="filtro__cifra">({{ $activos }})</span>@endif
+                Filtros
+                @if ($elegidos->isNotEmpty())
+                    <span class="filtros__mas-cifra">{{ $elegidos->count() }}<span class="solo-lectores"> en uso</span></span>
+                @endif
             </button>
-            <div class="filtros__opciones" id="filtros-opciones" data-filtros-opciones @if ($activos === 0) data-cerrado @endif>
-            <label class="filtros__selector">
-                <span class="filtros__etiqueta">Participación</span>
-                <select name="participacion" class="campo__entrada">
-                    <option value="">Todas</option>
-                    @foreach ($participaciones as $participacion)
-                        <option value="{{ $participacion }}" @selected($filtros['participacion'] === $participacion)>{{ $etiquetasParticipacion[$participacion] }}</option>
-                    @endforeach
-                </select>
-            </label>
 
-            <label class="filtros__selector">
-                <span class="filtros__etiqueta">Zona</span>
-                <select name="zona" class="campo__entrada">
-                    <option value="">Todas</option>
-                    @foreach ($zonas as $zona)
-                        <option value="{{ $zona->id }}" @selected($filtros['zona'] === $zona->id)>Zona {{ $zona->numero }} · {{ $zona->nombre }}</option>
-                    @endforeach
-                </select>
-            </label>
-
-            <label class="filtros__selector">
-                <span class="filtros__etiqueta">Estado</span>
-                <select name="estado" class="campo__entrada">
-                    <option value="">Todas</option>
-                    <option value="activas" @selected($filtros['estado'] === 'activas')>Activas</option>
-                    <option value="desactivadas" @selected($filtros['estado'] === 'desactivadas')>Desactivadas</option>
-                </select>
-            </label>
-
-            <label class="filtros__selector">
-                <span class="filtros__etiqueta">Participó en</span>
-                <select name="anio" class="campo__entrada">
-                    <option value="">Cualquier año</option>
-                    @foreach ($anios as $anio)
-                        <option value="{{ $anio }}" @selected($filtros['anio'] === $anio)>{{ $anio }}</option>
-                    @endforeach
-                </select>
-            </label>
-
-            </div>
-
+            {{-- Lo elegido, cada uno con su × para quitarlo, y "Borrar filtros" para quitar todo --}}
             @if ($hayFiltros)
-                <a href="{{ route('instituciones.index') }}" class="boton boton--discreto filtros__borrar">
-                    <x-icono nombre="cerrar" />
-                    Borrar filtros
-                </a>
+                <div class="filtros__pie">
+                    @if ($etiquetasActivas)
+                        <ul class="filtros__activos" aria-label="Filtros en uso">
+                            @foreach ($etiquetasActivas as $nombreFiltro => [$etiqueta, $valor])
+                                <li class="filtro-activo">
+                                    <span>{{ $etiqueta }}: <strong>{{ $valor }}</strong></span>
+                                    <a href="{{ route('instituciones.index', collect($filtros)->filter()->except($nombreFiltro)->all()) }}" class="filtro-activo__quitar">
+                                        <x-icono nombre="cerrar" />
+                                        <span class="solo-lectores">Quitar el filtro {{ $etiqueta }}</span>
+                                    </a>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                    <a href="{{ route('instituciones.index') }}" class="boton boton--discreto filtros__borrar">
+                        <x-icono nombre="cerrar" />
+                        Borrar filtros
+                    </a>
+                </div>
             @endif
         </form>
 
@@ -111,10 +112,10 @@
                     <tr>
                         <th scope="col">Número</th>
                         <th scope="col">Institución</th>
+                        <th scope="col">Tipo</th>
                         <th scope="col">Titular</th>
                         <th scope="col">Participación</th>
                         <th scope="col">Zona</th>
-                        <th scope="col">Estado</th>
                         <th scope="col" class="tabla__acciones"><span class="solo-lectores">Acciones</span></th>
                     </tr>
                 </thead>
@@ -130,10 +131,18 @@
                             </td>
                             <th scope="row" data-etiqueta="Institución">
                                 <a href="{{ route('instituciones.show', $institucion->id) }}" class="tabla__principal tabla__enlace">{{ $institucion->nombre }}</a>
+                                {{-- A qué pertenece --}}
                                 @if ($institucion->universidad)
-                                    <span class="tabla__detalle">{{ $institucion->tipo }} · {{ $institucion->ruta }}</span>
+                                    <span class="tabla__detalle">{{ $institucion->ruta }}</span>
                                 @endif
                             </th>
+                            {{-- Qué es; un campus, también dónde está (municipio o alcaldía) --}}
+                            <td data-etiqueta="Tipo">
+                                <span class="etiqueta-tipo">{{ $institucion->tipo }}</span>
+                                @if ($institucion->tipo === 'Campus' && $institucion->localidad)
+                                    <span class="tabla__detalle">{{ $institucion->localidad }}</span>
+                                @endif
+                            </td>
                             <td data-etiqueta="Titular">
                                 @if ($institucion->titular)
                                     <span class="tabla__principal">{{ $institucion->titular->nombre }}</span>
@@ -142,8 +151,10 @@
                                     <span class="tabla__vacio">Sin titular</span>
                                 @endif
                             </td>
+                            {{-- Participación y, debajo, si está activa (así cabe la columna Tipo) --}}
                             <td data-etiqueta="Participación">
                                 <span class="participacion participacion--{{ strtolower($institucion->participacion) }}">{{ $institucion->participacion }}</span>
+                                <span @class(['estado', 'estado--activo' => $institucion->activa, 'tabla__estado-debajo'])>{{ $institucion->activa ? 'Activa' : 'Desactivada' }}</span>
                             </td>
                             <td data-etiqueta="Zona">
                                 @if ($institucion->zona_numero)
@@ -151,9 +162,6 @@
                                 @else
                                     <span class="tabla__vacio">—</span>
                                 @endif
-                            </td>
-                            <td data-etiqueta="Estado">
-                                <span @class(['estado', 'estado--activo' => $institucion->activa])>{{ $institucion->activa ? 'Activa' : 'Desactivada' }}</span>
                             </td>
                             <td class="tabla__acciones">
                                 <div class="acciones-fila">
@@ -216,6 +224,7 @@
     </section>
 
     @include('instituciones._dialogo-csv')
+    @include('instituciones._dialogo-filtros')
     @include('instituciones._dialogo-estado', ['instituciones' => $instituciones->getCollection()])
     @php
         $borrarConError = $errors->has('motivo') ? $instituciones->getCollection()->firstWhere('id', (int) old('_id')) : null;

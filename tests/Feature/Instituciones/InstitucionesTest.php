@@ -177,9 +177,9 @@ class InstitucionesTest extends TestCase
         $this->actingAs($this->admin)->get("/instituciones/{$fca}?pestana=sedes")->assertOk()
             ->assertSeeInOrder(['2606002', 'Campus Coatzacoalcos', '2606001', 'Campus Xalapa']);
 
-        // En la lista se ve a qué pertenece cada campus
+        // En la lista se ve qué es, dónde está (la colonia de prueba está en Coyoacán) y a qué pertenece
         $this->actingAs($this->admin)->get('/instituciones?texto=Campus Xalapa')->assertOk()
-            ->assertSee('Campus · Universidad Veracruzana › Facultad de Contaduría y Administración');
+            ->assertSeeInOrder(['Campus Xalapa', 'Universidad Veracruzana › Facultad de Contaduría y Administración', '<td data-etiqueta="Tipo">', '<span class="etiqueta-tipo">Campus</span>', 'Coyoacán'], false);
     }
 
     public function test_una_universidad_matriz_con_sedes_sigue_siendo_matriz(): void
@@ -443,6 +443,61 @@ class InstitucionesTest extends TestCase
         // Un comodín de búsqueda no rompe ni trae todo
         $this->assertSame([], $this->filas('/instituciones?texto=%25'));
         $this->actingAs($this->admin)->get('/instituciones?texto=%25')->assertOk()->assertSeeText('Ninguna institución coincide con los filtros.');
+    }
+
+    public function test_la_lista_filtra_por_tipo_universidad_y_facultad_en_cascada(): void
+    {
+        $uv = $this->registrar(['razon_social' => 'Universidad Veracruzana'] + $this->matriz());
+        $fca = $this->registrar(['tipo' => 'Facultad', 'universidad' => $uv, 'razon_social' => 'Facultad de Contaduría y Administración'] + $this->matriz());
+        $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Xalapa'] + $this->afiliada($fca, '2606001', $this->zona(6)));
+        $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Coatzacoalcos'] + $this->afiliada($fca, '2606002', $this->zona(6)));
+        $unam = $this->registrar($this->matriz());
+        $fcaUnam = $this->registrar(['razon_social' => 'Facultad de Química'] + $this->afiliada($unam, '2607002', $this->zona(7)));
+        $this->registrar(['tipo' => 'Campus', 'razon_social' => 'Campus Juriquilla'] + $this->afiliada($unam, '2607003', $this->zona(7)));
+        $this->actingAs($this->admin)->get('/inicio'); // consume el mensaje "Se registró…"
+
+        // Solo los campus, de todas las universidades
+        $this->assertSame(['Campus Coatzacoalcos', 'Campus Juriquilla', 'Campus Xalapa'], $this->filas('/instituciones?tipo=Campus'));
+        // De una universidad: ella, sus facultades y campus, y los campus de sus facultades
+        $this->assertSame(['Campus Coatzacoalcos', 'Campus Xalapa', 'Facultad de Contaduría y Administración', 'Universidad Veracruzana'], $this->filas("/instituciones?universidad={$uv}"));
+        $this->assertSame(['Campus Coatzacoalcos', 'Campus Xalapa'], $this->filas("/instituciones?universidad={$uv}&tipo=Campus"));
+        // De una facultad: ella y sus campus
+        $this->assertSame(['Campus Coatzacoalcos', 'Campus Xalapa'], $this->filas("/instituciones?facultad={$fca}&tipo=Campus"));
+        // Si la facultad no es de la universidad elegida, la facultad se quita
+        $this->assertSame(['Campus Juriquilla'], $this->filas("/instituciones?universidad={$unam}&facultad={$fca}&tipo=Campus"));
+
+        // En la ventana «Filtros» cada facultad dice de qué universidad es (así la ventana ofrece solo las de la elegida)
+        $this->actingAs($this->admin)->get('/instituciones')->assertOk()
+            ->assertSee('<dialog id="dialogo-filtros"', false)
+            ->assertSee('<option value="'.$fcaUnam.'" data-universidad="'.$unam.'" data-nombre="Facultad de Química"', false)
+            ->assertSee('>Facultad de Química · Universidad Nacional Autónoma de México</option>', false);
+        // Lo elegido ahí se ve como etiqueta con su ×, que quita solo ese filtro; al buscar se conserva
+        $this->actingAs($this->admin)->get("/instituciones?tipo=Campus&universidad={$uv}")->assertOk()
+            ->assertSee('Tipo: <strong>Campus</strong>', false)
+            ->assertSee('Universidad: <strong>Universidad Veracruzana</strong>', false)
+            ->assertSee('href="'.route('instituciones.index', ['tipo' => 'Campus']).'"', false)
+            ->assertSee('href="'.route('instituciones.index', ['universidad' => $uv]).'"', false)
+            ->assertSee('<input type="hidden" name="universidad" value="'.$uv.'">', false);
+        // La descarga respeta los mismos filtros
+        $csv = $this->actingAs($this->admin)->get("/instituciones/csv?tipo=Campus&universidad={$uv}&campos[]=razon_social")->streamedContent();
+        $renglones = array_map(fn (string $r) => str_getcsv($r, escape: '')[0], array_filter(explode("\n", str_replace("\u{FEFF}", '', $csv))));
+        $this->assertSame(['Razón social', 'Campus Coatzacoalcos', 'Campus Xalapa'], array_values($renglones));
+    }
+
+    public function test_un_campus_muestra_su_tipo_con_su_localidad(): void
+    {
+        $uv = $this->registrar(['razon_social' => 'Universidad Veracruzana'] + $this->matriz());
+        $fca = $this->registrar(['tipo' => 'Facultad', 'universidad' => $uv, 'razon_social' => 'Facultad de Contaduría y Administración'] + $this->matriz());
+        $campus = $this->registrar(['tipo' => 'Campus', 'razon_social' => 'FCA Campus'] + $this->afiliada($fca, '2606001', $this->zona(6)));
+
+        // La colonia de prueba está en Coyoacán: "Campus: Coyoacán", al final de Identificación
+        $this->actingAs($this->admin)->get("/instituciones/{$campus}")->assertOk()
+            ->assertSeeInOrder(['Universidad Veracruzana', 'Facultad de Contaduría y Administración', 'Sector', 'Número de afiliación', '2606001', 'Tipo', 'Campus: Coyoacán']);
+        // También en la lista y en los campus de la facultad
+        $this->actingAs($this->admin)->get('/instituciones?tipo=Campus')->assertOk()
+            ->assertSeeInOrder(['<td data-etiqueta="Tipo">', '<span class="etiqueta-tipo">Campus</span>', 'Coyoacán'], false);
+        $this->actingAs($this->admin)->get("/instituciones/{$fca}?pestana=sedes")->assertOk()
+            ->assertSeeInOrder(['<td data-etiqueta="Tipo">', '<span class="etiqueta-tipo">Campus</span>', 'Coyoacán'], false);
     }
 
     public function test_el_formulario_avisa_mientras_se_escribe_si_el_numero_existe(): void

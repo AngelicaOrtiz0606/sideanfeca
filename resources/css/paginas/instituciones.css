@@ -356,3 +356,29 @@
 [data-descarga-campos] .opcion-entidad {
     min-height: 2.5rem;
 }
+
+/* Ventana "Filtros": grupos con su título y sus listas en columnas
+   (una sola en teléfono) */
+.filtros-ventana__grupo {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.filtros-ventana__titulo {
+    margin-bottom: 0.625rem;
+    color: var(--color-secundario);
+    font-size: 0.9375rem;
+    font-weight: 700;
+}
+
+.filtros-ventana__rejilla {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+    gap: 1rem;
+}
+
+.filtros-ventana__quitar {
+    margin-right: auto;
+}

@@ -38,10 +38,11 @@ class InstitucionService
     public function __construct(private readonly DomicilioService $domicilios) {}
 
     /**
-     * Lista con filtros: texto (nombre o número), participación, zona,
+     * Lista con filtros: texto (nombre o número), tipo (universidad, facultad
+     * o campus), a qué universidad o facultad pertenece, participación, zona,
      * estado y año de participación (según el historial).
      *
-     * @param  array{texto?: ?string, participacion?: ?string, zona?: ?int, estado?: ?string, anio?: ?int}  $filtros
+     * @param  array{texto?: ?string, tipo?: ?string, universidad?: ?int, facultad?: ?int, participacion?: ?string, zona?: ?int, estado?: ?string, anio?: ?int}  $filtros
      */
     public function listado(array $filtros): LengthAwarePaginator
     {
@@ -64,7 +65,7 @@ class InstitucionService
      * La consulta de la lista con sus filtros, ordenada por nombre (la usan
      * la lista y la descarga en CSV).
      *
-     * @param  array{texto?: ?string, participacion?: ?string, zona?: ?int, estado?: ?string, anio?: ?int}  $filtros
+     * @param  array{texto?: ?string, tipo?: ?string, universidad?: ?int, facultad?: ?int, participacion?: ?string, zona?: ?int, estado?: ?string, anio?: ?int}  $filtros
      */
     public function filtrada(array $filtros): Builder
     {
@@ -74,6 +75,16 @@ class InstitucionService
                     ->whereRaw('n.instn_nombre ilike ?', ['%'.addcslashes($texto, '%_\\').'%'])
                     ->orWhere('i.ined_num_afiliacion', 'like', addcslashes($texto, '%_\\').'%'));
             })
+            ->when($filtros['tipo'] ?? null, fn (Builder $q, string $tipo) => $q->where('t.tiie_nombre', $tipo))
+            // De una universidad: ella, sus facultades y campus, y los campus de sus facultades
+            ->when($filtros['universidad'] ?? null, fn (Builder $q, int $universidad) => $q->where(fn (Builder $w) => $w
+                ->where('i.ined_id_institucion_educativa', $universidad)
+                ->orWhere('i.ined_id_institucion_padre', $universidad)
+                ->orWhere('ip.ined_id_institucion_padre', $universidad)))
+            // De una facultad: ella y sus campus
+            ->when($filtros['facultad'] ?? null, fn (Builder $q, int $facultad) => $q->where(fn (Builder $w) => $w
+                ->where('i.ined_id_institucion_educativa', $facultad)
+                ->orWhere('i.ined_id_institucion_padre', $facultad)))
             ->when($filtros['zona'] ?? null, fn (Builder $q, int $zona) => $q->where('i.ined_id_zona_regional', $zona))
             ->when(($filtros['estado'] ?? null) === 'activas', fn (Builder $q) => $q->where('i.ined_activo', true))
             ->when(($filtros['estado'] ?? null) === 'desactivadas', fn (Builder $q) => $q->where('i.ined_activo', false))
@@ -89,6 +100,39 @@ class InstitucionService
             })
             ->orderBy('n.instn_nombre')
             ->orderBy('i.ined_id_institucion_educativa');
+    }
+
+    /**
+     * Universidades para el filtro de la lista: las que agrupan facultades o
+     * campus (las matrices, y cualquiera que ya tenga sedes).
+     *
+     * @return Collection<int, object>
+     */
+    public function universidadesParaFiltro(): Collection
+    {
+        return $this->consulta()
+            ->where('t.tiie_nombre', 'Universidad')
+            ->where(fn (Builder $q) => $q->where('i.ined_participacion', 'Matriz')
+                ->orWhereExists(fn (Builder $e) => $e->from('institucion_educativa as h')
+                    ->whereColumn('h.ined_id_institucion_padre', 'i.ined_id_institucion_educativa')))
+            ->orderBy('n.instn_nombre')
+            ->get();
+    }
+
+    /**
+     * Facultades para el filtro de la lista; si se eligió una universidad,
+     * solo las suyas. Cada una trae su universidad (universidad_id).
+     *
+     * @return Collection<int, object>
+     */
+    public function facultadesParaFiltro(?int $universidad = null): Collection
+    {
+        return $this->consulta()
+            ->where('t.tiie_nombre', 'Facultad')
+            ->when($universidad, fn (Builder $q, int $id) => $q->where('i.ined_id_institucion_padre', $id))
+            ->orderBy('n.instn_nombre')
+            ->orderBy('np.instn_nombre')
+            ->get();
     }
 
     /**
@@ -815,7 +859,8 @@ class InstitucionService
      * Consulta base: institución con su razón social vigente, su tipo, a qué
      * pertenece (universidad_id y universidad: su padre, que puede ser una
      * universidad o, para un campus, una facultad; abuela: la universidad de
-     * esa facultad), su ruta ("Universidad › Facultad") y su zona.
+     * esa facultad), su ruta ("Universidad › Facultad"), su zona y su
+     * localidad (municipio o alcaldía de su domicilio).
      */
     private function consulta(): Builder
     {
@@ -827,6 +872,10 @@ class InstitucionService
             ->leftJoin('tipo_institucion_educativa as tp', 'tp.tiie_id_tipo_institucion', '=', 'ip.ined_id_tipo_institucion')
             ->leftJoin('institucion_nombre as na', fn ($j) => $j->on('na.instn_id_institucion', '=', 'ip.ined_id_institucion_padre')->whereNull('na.instn_fecha_fin'))
             ->leftJoin('zona_regional as z', 'z.zore_id_zona_regional', '=', 'i.ined_id_zona_regional')
+            // Dónde está (municipio o alcaldía de su domicilio): identifica a cada campus
+            ->leftJoin('domicilio as dl', 'dl.domi_id_domicilio', '=', 'i.ined_id_domicilio')
+            ->leftJoin('colonia as cl', 'cl.colo_id_colonia', '=', 'dl.domi_id_colonia')
+            ->leftJoin('alcaldia_municipio as ml', 'ml.almu_id_alcaldia_municipio', '=', 'cl.colo_id_alcaldia_municipio')
             ->select([
                 'i.ined_id_institucion_educativa as id',
                 'n.instn_nombre as nombre',
@@ -846,6 +895,9 @@ class InstitucionService
                 'z.zore_numero as zona_numero',
                 'z.zore_nombre as zona_nombre',
                 'i.ined_activo as activa',
+                'ml.almu_nombre as localidad',
+                // Como se muestra el tipo: un campus dice dónde está ("Campus: Xalapa")
+                DB::raw("case when t.tiie_nombre = 'Campus' and ml.almu_nombre is not null then 'Campus: ' || ml.almu_nombre else t.tiie_nombre end as tipo_visible"),
             ]);
     }
 
